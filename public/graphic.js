@@ -5,7 +5,7 @@ const $ = s => document.querySelector(s);
 const BANNER_AR = 1320 / 301;
 const defBanner = () => ({ x: 0, w: W, y: 1104, h: Math.round(W / BANNER_AR) });
 const defInset = top => ({ x: 640, y: Math.min(H - 420, (top || 661) + 40), w: 380, h: 380 });
-const blank = () => ({ breaking: false, tp: false, inset: false, headline: '', size: 96, auto: true, watermark: true, largeSide: 'left', photos: [], insetPhoto: null, insetRect: null, breakingRect: null });
+const blank = () => ({ apn: true, breaking: false, tp: false, inset: false, headline: '', size: 96, auto: true, watermark: true, largeSide: 'left', photos: [], insetPhoto: null, insetRect: null, breakingRect: null });
 let G = blank(), ctxDraft = { id: '', media: [] }, sel = 0, status = '';
 const cache = new Map();
 const proxied = u => (/^(data|blob):/.test(u) ? u : '/api/img?u=' + encodeURIComponent(u));
@@ -16,7 +16,7 @@ function loadImg(src) {
   cache.set(src, p); return p;
 }
 const ph = src => ({ src, zoom: 1, ox: 0, oy: 0 });
-let profile = ''; try { profile = localStorage.getItem('musefb-profile') || ''; } catch { }
+let profile = '/apn-profile.png'; try { profile = localStorage.getItem('musefb-profile') || profile; } catch { }
 
 function wrap(ctx, text, maxW) { const out = []; for (const para of String(text).split('\n')) { let line = ''; for (const w of para.split(/\s+/).filter(Boolean)) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; } if (line) out.push(line); } return out; }
 // Layout of the headline + photo area for the current state.
@@ -100,7 +100,7 @@ let lastL = { top: 661 }, raf = 0;
 const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(async () => { lastL = await render($('#gc').getContext('2d'), G); }); };
 function ui() {
   const on = (id, v) => $(id).classList.toggle('on', !!v);
-  on('#gSingle', !G.breaking && !G.tp); on('#gBreaking', G.breaking); on('#gInset', G.inset); on('#gTp', G.tp);
+  on('#gApn', !G.breaking && !G.tp); on('#gBreaking', G.breaking); on('#gInset', G.inset); on('#gTp', G.tp);
   $('#gText').value = G.headline; $('#gSize').value = G.size; $('#gSizeV').textContent = G.auto ? 'Auto' : G.size; $('#gAuto').checked = G.auto; $('#gWm').checked = G.watermark;
   $('#gHeadRow').hidden = G.breaking; $('#gWmRow').hidden = G.breaking || G.tp; $('#gBannerRow').hidden = !G.breaking; $('#gInsetRow').hidden = !G.inset; $('#gSideRow').hidden = G.photos.length !== 3;
   $$('#gSide button').forEach(b => b.classList.toggle('on', b.dataset.v === (G.largeSide || 'left')));
@@ -144,9 +144,9 @@ function init() {
     if (t.closest('#gSide button')) { G.largeSide = t.dataset.v; ui(); return redraw(); }
     switch (id) {
       case 'gClose': return close();
-      case 'gSingle': G.breaking = false; G.tp = false; break;
-      case 'gBreaking': G.breaking = !G.breaking; if (G.breaking) G.tp = false; break;
-      case 'gTp': G.tp = !G.tp; if (G.tp) G.breaking = false; break;
+      case 'gSingle': case 'gApn': G.breaking = false; G.tp = false; G.apn = true; break;
+      case 'gBreaking': G.breaking = !G.breaking; if (G.breaking) G.tp = false; G.apn = !G.breaking && !G.tp; break;
+      case 'gTp': G.tp = !G.tp; if (G.tp) G.breaking = false; G.apn = !G.breaking && !G.tp; break;
       case 'gInset': G.inset = !G.inset; break;
       case 'gReset': { const p = G.photos[sel]; if (p) { p.zoom = 1; p.ox = p.oy = 0; } break; }
       case 'gRecenter': return recenter(sel);
