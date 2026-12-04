@@ -7,7 +7,7 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@400;700;800&family=Roboto+Condensed:wght@700;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/app.css?v=maker2">
 <script>try{const t=localStorage.getItem('musefb-theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 </head>
 <body>
@@ -57,37 +57,47 @@
 
 <div class="modal" id="detailModal" hidden><div class="box detail" id="detailBox"></div></div>
 
-<div class="gmodal" id="graphicModal" hidden>
-  <aside class="gpanel">
-    <div class="row"><button class="btn" id="gClose">✕ Close</button></div>
-    <div class="row" id="gSizeRow"><span class="lbl2">Headline size</span><input type="range" id="gSize" min="40" max="130" step="1"><span id="gSizeV" class="lbl2"></span><button class="btn" id="gAutoBtn">Auto-fit</button><input type="checkbox" id="gAuto" hidden></div>
-    <div class="seg"><button id="gApn">APN</button><button id="gTp">TP</button><button id="gBreaking">BREAKING</button><button id="gInset">Inset</button></div>
-    <div id="gHeadRow">
-      <textarea id="gText" rows="3" placeholder="Headline"></textarea>
-    </div>
-    <div class="row" id="gWmRow"><label class="btn file">Profile photo<input type="file" id="gProfile" accept="image/*" hidden></label></div>
-    <div class="lbl2">Photos</div>
-    <div id="gList"></div>
-    <div class="row wrapr"><label class="btn file">Add photos<input type="file" id="gFile" accept="image/*" multiple hidden></label><button class="btn" id="gPaste">Paste photo</button></div>
-    <div class="gpick" id="gPick"></div>
-    <div class="row" id="gSideRow"><span class="lbl2">Larger photo on:</span><span class="seg small" id="gSide"><button data-v="left">Left</button><button data-v="right">Right</button></span></div>
-    <label class="tgl"><input type="checkbox" id="gWm"><i></i><span>APN</span></label>
-    <div class="row"><span class="lbl2">Zoom</span><input type="range" id="gZoom" min="1" max="4" step="0.01"></div>
-    <div class="row"><button class="btn" id="gReset">Reset view</button><button class="btn" id="gRecenter">Re-center</button><span class="lbl2" id="gStatus"></span></div>
-    <div id="gInsetRow">
-      <div class="lbl2">Inset photo</div>
-      <div class="row"><span id="gInsetThumb" class="ithumb"></span><label class="btn file">Choose<input type="file" id="gInsetFile" accept="image/*" hidden></label><label class="lbl2"><input type="checkbox" id="gInsetTarget"> Next photo goes to inset</label></div>
-      <div class="row"><span class="lbl2">Size</span><input type="range" id="gInsetSize" min="160" max="900"></div>
-    </div>
-    <div id="gBannerRow"><div class="row"><span class="lbl2">Banner size</span><input type="range" id="gBannerSize" min="400" max="1600"><button class="btn" id="gBannerReset">Reset banner</button></div></div>
-    <button class="btn blue" id="gAttach">Attach</button>
-    <button class="btn red" id="gDownload">Download PNG</button>
-  </aside>
-  <div class="gprev"><canvas id="gc" width="1080" height="1350"></canvas></div>
+<div class="gmodal" id="graphicModal" role="dialog" aria-label="Graphic" hidden>
+  <header class="ghead"><h2>Graphic</h2><button type="button" class="gbtn" id="gClose">Close</button></header>
+  <div class="gbody">
+    <aside class="gpanel" aria-label="Graphic controls">
+      <label class="glbl" for="gm-headline">Headline</label>
+      <textarea id="gm-headline" class="gta" rows="3" maxlength="600"></textarea>
+      <div class="glayout" role="group" aria-label="Layout">
+        <button type="button" class="gbtn" id="gSingle" aria-pressed="true">Single</button><button type="button" class="gbtn" id="gBreaking" aria-pressed="false">BREAKING</button><button type="button" class="gbtn" id="gInset" aria-pressed="false">Inset</button><button type="button" class="gbtn" id="gTp" aria-pressed="false">TP Post</button>
+      </div>
+      <div class="gstack">
+        <div class="gbox" id="gBannerRow" hidden>
+          <p>Tap the Breaking banner on the preview to select it, then drag to move it and scroll or pinch to resize it.</p>
+          <div class="grow"><span class="gsm" id="gBannerV">Banner size 100%</span><input type="range" id="gBannerSize" min="40" max="160" step="1" value="100"><button type="button" class="gbtn gbtn-sm" id="gBannerReset">Reset banner</button></div>
+        </div>
+        <div class="gbox" id="gInsetRow" hidden>
+          <div class="gb">Inset photo</div>
+          <p>Add the inset's own photo here. It is separate from the pictures in the Photo area below.</p>
+          <div class="glinks"><label class="glink">Choose inset file<input type="file" id="gInsetFile" accept="image/*" hidden></label><button type="button" class="glink" id="gInsetPaste">Paste inset photo</button></div>
+          <div id="gInsetCtl"></div>
+        </div>
+        <div class="gdrop" id="gDrop">
+          <div class="gb">Photo area: drop or paste a photo here</div>
+          <div class="glinks"><label class="glink">Choose files<input type="file" id="gFile" accept="image/*" multiple hidden></label><button type="button" class="glink" id="gPaste">Paste photo</button></div>
+          <div id="gList"></div>
+          <div class="gside" id="gSideRow" hidden><span>Larger photo on:</span><button type="button" class="gbtn gbtn-sm" data-side="left">Left</button><button type="button" class="gbtn gbtn-sm" data-side="right">Right</button></div>
+        </div>
+        <div class="gwm"><span class="glbl">American Patriot News watermark</span><span class="gwm-r"><b id="gWmV">On</b><button type="button" role="switch" aria-checked="true" class="gswitch" id="gWm" aria-label="American Patriot News watermark"><i></i></button></span></div>
+      </div>
+      <div class="gsize">
+        <div class="gsize-h"><span id="gSizeV">HEADLINE SIZE 106PX</span><label class="gauto"><input type="checkbox" id="gAuto" checked> Auto-fit</label></div>
+        <input type="range" id="gSize" min="40" max="130" step="1" value="106">
+      </div>
+      <button type="button" class="gbtn gdl" id="gDownload">Download PNG (1080x1350)</button>
+      <button type="button" class="gbtn gdl" id="gAttach" hidden>Attach</button>
+    </aside>
+    <section class="gprev" aria-label="Graphic preview area"><div class="gwrap"><canvas id="gc" width="1080" height="1350"></canvas></div></section>
+  </div>
 </div>
 
 <div id="toast" hidden></div>
-<script src="/graphic.js"></script>
-<script src="/app.js"></script>
+<script src="/graphic.js?v=maker2"></script>
+<script src="/app.js?v=maker2"></script>
 </body>
 </html>
