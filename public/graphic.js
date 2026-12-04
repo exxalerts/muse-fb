@@ -8,7 +8,7 @@ const defInset = top => ({ x: 640, y: Math.min(H - 420, (top || 661) + 40), w: 3
 const blank = () => ({ apn: true, breaking: false, tp: false, inset: false, headline: '', size: 96, auto: true, watermark: true, largeSide: 'left', photos: [], insetPhoto: null, insetRect: null, breakingRect: null });
 let G = blank(), ctxDraft = { id: '', media: [] }, sel = 0, status = '';
 const cache = new Map();
-const proxied = u => (/^(data|blob):/.test(u) ? u : '/api/img?u=' + encodeURIComponent(u));
+const proxied = u => (/^(data|blob):|^\//.test(u) ? u : '/api/img?u=' + encodeURIComponent(u));
 function loadImg(src) {
   if (!src) return Promise.resolve(null);
   if (cache.has(src)) return cache.get(src);
@@ -24,12 +24,15 @@ function layout(ctx, st) {
   if (st.breaking) return { top: 0 };
   const text = (st.headline || '').trim();
   if (st.tp) {
-    let s = 82; ctx.font = `900 ${s}px "Roboto Condensed"`; let lines = wrap(ctx, text, 1042);
-    if (st.auto) while (lines.length > 4 && s > 40) { s -= 2; ctx.font = `900 ${s}px "Roboto Condensed"`; lines = wrap(ctx, text, 1042); }
-    else { s = st.size; ctx.font = `900 ${s}px "Roboto Condensed"`; lines = wrap(ctx, text, 1042); }
-    const pitch = Math.round(s * 104 / 82), base = 229 - (82 - s) * 0.71;
+    // Roboto Condensed Black stands in for the example's Helvetica Now Condensed Black: 78px gives the 58px cap height,
+    // and a 1.06 horizontal scale matches its set width (zero tracking).
+    const TPX = 1.06, wrapW = 1043 / TPX;
+    let s = 78; ctx.font = `900 ${s}px "Roboto Condensed"`; let lines = wrap(ctx, text, wrapW);
+    if (st.auto) while (lines.length > 4 && s > 40) { s -= 2; ctx.font = `900 ${s}px "Roboto Condensed"`; lines = wrap(ctx, text, wrapW); }
+    else { s = st.size; ctx.font = `900 ${s}px "Roboto Condensed"`; lines = wrap(ctx, text, wrapW); }
+    const pitch = s * 104 / 78, base = 229 - (78 - s) * 0.744;
     const n = Math.max(1, lines.length);
-    return { lines, s, pitch, base, top: Math.round(base + (n - 1) * pitch + 48) };
+    return { lines, s, pitch, base, tpx: TPX, top: Math.round(base + (n - 1) * pitch + 48) };
   }
   const fitH = 661 - 182 - 24;
   let s = st.size; const font = v => `700 ${v}px "League Spartan"`;
@@ -75,9 +78,8 @@ async function render(ctx, st) {
   }
   if (st.breaking) { drawBanner(ctx, st.breakingRect ||= defBanner()); return L; }
   if (st.tp) {
-    ctx.fillStyle = RED; ctx.fillRect(0, 0, W, 132);
-    ctx.fillStyle = '#fff'; ctx.font = '900 84px "Roboto Condensed"'; ctx.textAlign = 'center'; ctx.fillText('TRENDING POLITICS', W / 2, 98); ctx.textAlign = 'left';
-    ctx.fillStyle = '#000'; ctx.font = `900 ${L.s}px "Roboto Condensed"`; L.lines.forEach((l, k) => ctx.fillText(l, 16, Math.round(L.base + k * L.pitch)));
+    const ban = await loadImg('/tp-banner.png'); if (ban) ctx.drawImage(ban, 0, 0, W, 122); else { ctx.fillStyle = RED; ctx.fillRect(0, 0, W, 122); }
+    ctx.fillStyle = '#000'; ctx.font = `900 ${L.s}px "Roboto Condensed"`; if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'; ctx.save(); ctx.scale(L.tpx, 1); L.lines.forEach((l, k) => ctx.fillText(l, 15 / L.tpx, Math.round(L.base + k * L.pitch))); ctx.restore();
     return L;
   }
   // normal template
@@ -97,12 +99,12 @@ async function renderToDataUrl(st) { const c = document.createElement('canvas');
 
 // ---------- UI ----------
 let lastL = { top: 661 }, raf = 0;
-const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(async () => { lastL = await render($('#gc').getContext('2d'), G); }); };
+const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(async () => { lastL = await render($('#gc').getContext('2d'), G); if (G.auto && lastL.s) { $('#gSize').value = Math.round(lastL.s); } }); };
 function ui() {
   const on = (id, v) => $(id).classList.toggle('on', !!v);
   on('#gApn', !G.breaking && !G.tp); on('#gBreaking', G.breaking); on('#gInset', G.inset); on('#gTp', G.tp);
-  $('#gText').value = G.headline; $('#gSize').value = G.size; $('#gSizeV').textContent = G.auto ? 'Auto' : G.size; $('#gAuto').checked = G.auto; $('#gWm').checked = G.watermark;
-  $('#gHeadRow').hidden = G.breaking; $('#gWmRow').hidden = G.breaking || G.tp; $('#gBannerRow').hidden = !G.breaking; $('#gInsetRow').hidden = !G.inset; $('#gSideRow').hidden = G.photos.length !== 3;
+  $('#gText').value = G.headline; $('#gSize').value = G.auto && lastL.s ? Math.round(lastL.s) : G.size; $('#gSizeV').textContent = G.auto ? 'Auto' : G.size; $('#gAuto').checked = G.auto; $('#gWm').checked = G.watermark;
+  $('#gHeadRow').hidden = G.breaking; $('#gSizeRow').hidden = G.breaking; $('#gAutoBtn').classList.toggle('on', G.auto); $('#gWmRow').hidden = G.breaking || G.tp; $('#gBannerRow').hidden = !G.breaking; $('#gInsetRow').hidden = !G.inset; $('#gSideRow').hidden = G.photos.length !== 3;
   $$('#gSide button').forEach(b => b.classList.toggle('on', b.dataset.v === (G.largeSide || 'left')));
   $('#gList').innerHTML = G.photos.map((p, i) => `<div class="prow ${i === sel ? 'on' : ''}" draggable="true" data-i="${i}"><img src="${proxied(p.src)}" alt=""><span>Photo ${i + 1}</span><button data-gx="${i}" title="Remove">✕</button></div>`).join('');
   $('#gPick').innerHTML = ctxDraft.media.filter(m => !/^data:video/.test(m)).map((m, i) => `<img src="${proxied(m)}" data-gpick="${i}" alt="">`).join('');
@@ -148,6 +150,7 @@ function init() {
       case 'gBreaking': G.breaking = !G.breaking; if (G.breaking) G.tp = false; G.apn = !G.breaking && !G.tp; break;
       case 'gTp': G.tp = !G.tp; if (G.tp) G.breaking = false; G.apn = !G.breaking && !G.tp; break;
       case 'gInset': G.inset = !G.inset; break;
+      case 'gAutoBtn': G.auto = true; break;
       case 'gReset': { const p = G.photos[sel]; if (p) { p.zoom = 1; p.ox = p.oy = 0; } break; }
       case 'gRecenter': return recenter(sel);
       case 'gBannerReset': G.breakingRect = defBanner(); break;
