@@ -3,7 +3,7 @@
 const W = 1080, H = 1350, RED = '#d92323', DIV = 6;
 const $ = s => document.querySelector(s);
 const BANNER_AR = 1320 / 301;
-const defBanner = () => ({ x: 0, w: W, y: 1104, h: Math.round(W / BANNER_AR) });
+const defBanner = () => { const h = Math.round(W / BANNER_AR); return { x: 0, w: W, y: H - h, h }; };
 const defInset = top => ({ x: 640, y: Math.min(H - 420, (top || 661) + 40), w: 380, h: 380 });
 const blank = () => ({ apn: true, breaking: false, tp: false, inset: false, headline: '', size: 96, auto: true, watermark: true, largeSide: 'left', photos: [], insetPhoto: null, insetRect: null, breakingRect: null });
 let G = blank(), ctxDraft = { id: '', media: [] }, sel = 0, status = '';
@@ -53,16 +53,16 @@ function cover(ctx, im, r, p) {
   const mx = (dw - r.w) / 2, my = (dh - r.h) / 2; p.ox = Math.max(-mx, Math.min(mx, p.ox || 0)); p.oy = Math.max(-my, Math.min(my, p.oy || 0));
   ctx.save(); ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip(); ctx.drawImage(im, r.x + (r.w - dw) / 2 + p.ox, r.y + (r.h - dh) / 2 + p.oy, dw, dh); ctx.restore();
 }
-function drawBanner(ctx, r) {
-  const k = r.w / 1320; ctx.save();
-  ctx.fillStyle = RED; ctx.fillRect(r.x, r.y, r.w, r.h * 0.62);
-  ctx.fillStyle = '#111'; ctx.fillRect(r.x, r.y + r.h * 0.62, r.w, r.h * 0.38);
-  ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-  ctx.font = `900 ${Math.round(150 * k)}px "Roboto Condensed"`; ctx.fillText('BREAKING NEWS', r.x + r.w / 2, r.y + r.h * 0.32);
-  ctx.font = `800 ${Math.round(62 * k)}px "League Spartan"`; ctx.fillText('AMERICAN PATRIOT NEWS', r.x + r.w / 2, r.y + r.h * 0.82);
-  ctx.restore();
+async function drawBanner(ctx, r) {
+  const im = await loadImg('/breaking-banner.jpg');
+  if (im) ctx.drawImage(im, r.x, r.y, r.w, r.h); else { ctx.fillStyle = RED; ctx.fillRect(r.x, r.y, r.w, r.h); }
 }
-async function render(ctx, st) {
+async function watermark(ctx) { // ready-made transparent PNG (white text + soft shadow), ~300px wide, 24px margins
+  const im = await loadImg('/apn-watermark.png'); if (!im) return;
+  const w = 300, h = w * im.height / im.width; ctx.drawImage(im, 24, H - 24 - h, w, h);
+}
+async function render(ctx, st) { const L = await renderBody(ctx, st); if (st.watermark) await watermark(ctx); return L; }
+async function renderBody(ctx, st) {
   try { await Promise.all([document.fonts.load('700 72px "League Spartan"'), document.fonts.load('800 72px "League Spartan"'), document.fonts.load('900 82px "Roboto Condensed"')]); } catch { }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
@@ -76,7 +76,7 @@ async function render(ctx, st) {
     ctx.fillStyle = '#e5e5e5'; ctx.fillRect(r.x, r.y, r.w, r.h); if (im) cover(ctx, im, r, st.insetPhoto);
     ctx.lineWidth = 8; ctx.strokeStyle = RED; ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
   }
-  if (st.breaking) { drawBanner(ctx, st.breakingRect ||= defBanner()); return L; }
+  if (st.breaking) { await drawBanner(ctx, st.breakingRect ||= defBanner()); return L; }
   if (st.tp) {
     const ban = await loadImg('/tp-banner.png'); if (ban) ctx.drawImage(ban, 0, 0, W, 122); else { ctx.fillStyle = RED; ctx.fillRect(0, 0, W, 122); }
     ctx.fillStyle = '#000'; ctx.font = `900 ${L.s}px "Roboto Condensed"`; if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'; ctx.save(); ctx.scale(L.tpx, 1); L.lines.forEach((l, k) => ctx.fillText(l, 15 / L.tpx, Math.round(L.base + k * L.pitch))); ctx.restore();
@@ -91,7 +91,6 @@ async function render(ctx, st) {
   ctx.fillStyle = '#000'; ctx.font = '700 46px "League Spartan"'; ctx.fillText('American Patriot News', 176, 80);
   ctx.fillStyle = '#6b7280'; ctx.font = '400 34px system-ui, sans-serif'; ctx.fillText('@AmericanPatriotNews', 176, 126);
   ctx.fillStyle = '#000'; ctx.font = `700 ${L.s}px "League Spartan"`; L.lines.forEach((l, k) => ctx.fillText(l, 24, 182 + L.s * 0.82 + k * L.s * 1.08));
-  if (st.watermark) { ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 2; ctx.fillStyle = '#fff'; ctx.font = '800 46px "League Spartan"'; ctx.fillText('AMERICAN', 28, H - 82); ctx.fillText('PATRIOT NEWS', 28, H - 32); ctx.restore(); }
   return L;
 }
 // Offscreen render for auto-built graphics.
@@ -133,7 +132,7 @@ function open({ draftId = '', media = [], gstate = null, headline = '' } = {}) {
 }
 function close() { $('#graphicModal').hidden = true; document.body.style.overflow = ''; }
 function autoState(headline, media, people) { const pics = media.filter(m => !/^data:video/.test(m)); return { ...blank(), headline, photos: pics.slice(0, people >= 2 && pics.length >= 2 ? 2 : 1).map(ph) }; }
-window.Graphic = { open, close, renderToDataUrl, autoState };
+window.Graphic = { open, close, renderToDataUrl, autoState, state: () => G };
 
 function init() {
   if (init.done || !$('#gc')) return; init.done = true;
@@ -146,9 +145,9 @@ function init() {
     if (t.closest('#gSide button')) { G.largeSide = t.dataset.v; ui(); return redraw(); }
     switch (id) {
       case 'gClose': return close();
-      case 'gSingle': case 'gApn': G.breaking = false; G.tp = false; G.apn = true; break;
-      case 'gBreaking': G.breaking = !G.breaking; if (G.breaking) G.tp = false; G.apn = !G.breaking && !G.tp; break;
-      case 'gTp': G.tp = !G.tp; if (G.tp) G.breaking = false; G.apn = !G.breaking && !G.tp; break;
+      case 'gSingle': case 'gApn': G.breaking = false; G.tp = false; G.apn = true; G.watermark = true; break;
+      case 'gBreaking': G.breaking = !G.breaking; if (G.breaking) { G.tp = false; G.watermark = false; } G.apn = !G.breaking && !G.tp; break;
+      case 'gTp': G.tp = !G.tp; if (G.tp) { G.breaking = false; G.watermark = false; } G.apn = !G.breaking && !G.tp; break;
       case 'gInset': G.inset = !G.inset; break;
       case 'gAutoBtn': G.auto = true; break;
       case 'gReset': { const p = G.photos[sel]; if (p) { p.zoom = 1; p.ox = p.oy = 0; } break; }
@@ -167,7 +166,7 @@ function init() {
   $('#gWm').addEventListener('change', e => { G.watermark = e.target.checked; redraw(); });
   $('#gZoom').addEventListener('input', e => { const p = G.photos[sel]; if (p) { p.zoom = Number(e.target.value); redraw(); } });
   $('#gInsetSize').addEventListener('input', e => { const r = G.insetRect ||= defInset(lastL.top); const v = Number(e.target.value); r.x += (r.w - v) / 2; r.y += (r.h - v) / 2; r.w = r.h = v; redraw(); });
-  $('#gBannerSize').addEventListener('input', e => { const r = G.breakingRect ||= defBanner(); const v = Number(e.target.value), cx = r.x + r.w / 2; r.w = v; r.h = Math.round(v / BANNER_AR); r.x = cx - v / 2; redraw(); });
+  $('#gBannerSize').addEventListener('input', e => { const r = G.breakingRect ||= defBanner(); const v = Number(e.target.value), cx = r.x + r.w / 2; const by = r.y + r.h; r.w = v; r.h = v / BANNER_AR; r.x = cx - v / 2; r.y = by - r.h; redraw(); });
   $('#gFile').addEventListener('change', e => { filesIn(e.target.files); e.target.value = ''; });
   $('#gInsetFile').addEventListener('change', async e => { const f = e.target.files[0]; if (f) addPhotos([await MuseFB.fileToDataUrl(f, 2000)], true); e.target.value = ''; });
   $('#gProfile').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return; profile = await MuseFB.fileToDataUrl(f, 300); try { localStorage.setItem('musefb-profile', profile); } catch { } redraw(); });
@@ -209,7 +208,11 @@ function init() {
     if (drag.kind === 'insetPan' && G.insetPhoto) { G.insetPhoto.ox += dx; G.insetPhoto.oy += dy; }
     redraw(); });
   c.addEventListener('pointerup', () => (drag = null));
-  c.addEventListener('wheel', e => { const h = hit(pt(e)); if (!h) return; e.preventDefault(); const f = e.deltaY < 0 ? 1.06 : 0.94;
+  c.addEventListener('wheel', e => { const h = hit(pt(e)); if (!h) return; e.preventDefault();
+    if (h.kind === 'banner') { // trackpad pinch (ctrlKey wheel) or two-finger scroll / mouse wheel resizes, keeping aspect, around its center
+      const r = G.breakingRect, k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), nw = Math.max(300, Math.min(2000, r.w * k));
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2; r.w = nw; r.h = nw / BANNER_AR; r.x = cx - nw / 2; r.y = cy - r.h / 2; ui(); return redraw(); }
+    const f = e.deltaY < 0 ? 1.06 : 0.94;
     const q = h.kind === 'photo' ? G.photos[h.i] : (h.kind === 'insetPan' || h.kind === 'insetMove') ? G.insetPhoto : null; if (!q) return; q.zoom = Math.max(1, Math.min(4, q.zoom * f)); ui(); redraw(); }, { passive: false });
   c.addEventListener('dblclick', e => { const h = hit(pt(e)); const q = h?.kind === 'photo' ? G.photos[h.i] : h ? G.insetPhoto : null; if (q) { q.zoom = 1; q.ox = q.oy = 0; ui(); redraw(); } });
 }

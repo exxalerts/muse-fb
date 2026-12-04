@@ -174,3 +174,7 @@ table.sheet{width:100%;border-collapse:collapse;background:var(--card);border:1p
 .gprev canvas{max-height:calc(100vh - 32px);max-width:100%;width:auto;height:calc(100vh - 32px);aspect-ratio:4/5;background:#fff;cursor:grab;box-shadow:0 6px 30px rgba(0,0,0,.3)}
 @media (max-width:900px){.gmodal{grid-template-columns:1fr;grid-template-rows:auto 1fr;overflow:auto}.gprev{order:-1}.gprev canvas{height:auto;width:100%}.gpanel{border-right:0}}
 .gmodal.drop{outline:4px dashed #1877F2;outline-offset:-8px}
+.tgl{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700}
+.tgl input{display:none}.tgl i{width:36px;height:20px;border-radius:10px;background:#9ca3af;position:relative;transition:background .15s}
+.tgl i::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
+.tgl input:checked+i{background:#22c55e}.tgl input:checked+i::after{left:18px}

@@ -65,12 +65,13 @@
     <div id="gHeadRow">
       <textarea id="gText" rows="3" placeholder="Headline"></textarea>
     </div>
-    <div class="row" id="gWmRow"><label class="lbl2"><input type="checkbox" id="gWm"> Watermark</label><label class="btn file">Profile photo<input type="file" id="gProfile" accept="image/*" hidden></label></div>
+    <div class="row" id="gWmRow"><label class="btn file">Profile photo<input type="file" id="gProfile" accept="image/*" hidden></label></div>
     <div class="lbl2">Photos</div>
     <div id="gList"></div>
     <div class="row wrapr"><label class="btn file">Add photos<input type="file" id="gFile" accept="image/*" multiple hidden></label><button class="btn" id="gPaste">Paste photo</button></div>
     <div class="gpick" id="gPick"></div>
     <div class="row" id="gSideRow"><span class="lbl2">Larger photo on:</span><span class="seg small" id="gSide"><button data-v="left">Left</button><button data-v="right">Right</button></span></div>
+    <label class="tgl"><input type="checkbox" id="gWm"><i></i><span>APN</span></label>
     <div class="row"><span class="lbl2">Zoom</span><input type="range" id="gZoom" min="1" max="4" step="0.01"></div>
     <div class="row"><button class="btn" id="gReset">Reset view</button><button class="btn" id="gRecenter">Re-center</button><span class="lbl2" id="gStatus"></span></div>
     <div id="gInsetRow">
@@ -78,7 +79,7 @@
       <div class="row"><span id="gInsetThumb" class="ithumb"></span><label class="btn file">Choose<input type="file" id="gInsetFile" accept="image/*" hidden></label><label class="lbl2"><input type="checkbox" id="gInsetTarget"> Next photo goes to inset</label></div>
       <div class="row"><span class="lbl2">Size</span><input type="range" id="gInsetSize" min="160" max="900"></div>
     </div>
-    <div id="gBannerRow"><div class="row"><span class="lbl2">Banner</span><input type="range" id="gBannerSize" min="400" max="1600"><button class="btn" id="gBannerReset">Reset banner</button></div></div>
+    <div id="gBannerRow"><div class="row"><span class="lbl2">Banner size</span><input type="range" id="gBannerSize" min="400" max="1600"><button class="btn" id="gBannerReset">Reset banner</button></div></div>
     <button class="btn blue" id="gAttach">Attach</button>
     <button class="btn red" id="gDownload">Download PNG</button>
   </aside>
