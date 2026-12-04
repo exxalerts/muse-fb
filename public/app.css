@@ -217,3 +217,23 @@ font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",
 @keyframes genShimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
 @keyframes genPulse{0%,100%{opacity:1}50%{opacity:.55}}
 @media (prefers-reduced-motion:reduce){.capgen i,.capgen .genhint{animation:none}}
+/* compact Post Drafts: two square-ish cards per row, wrapping to more rows */
+#drafts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+@media (max-width:760px){#drafts{grid-template-columns:1fr}}
+#drafts .draft{margin:0;padding:10px 12px;border-radius:10px}
+#drafts .dtitle{font-size:13.5px;margin:5px 0 6px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#drafts .wc{font-size:11px}
+#drafts .cap{height:116px;min-height:116px;padding:7px 9px;font-size:12px;line-height:1.45;overflow:auto;resize:vertical}
+#drafts .capgen{gap:6px;overflow:hidden;resize:none}
+#drafts .capgen i{height:8px}#drafts .capgen i:nth-child(7){display:none}
+#drafts .capgen .genhint{left:9px;bottom:5px;font-size:11px}
+#drafts .note{font-size:11px;margin-top:3px}
+#drafts .box2{padding:5px 8px;margin-top:6px}#drafts .box2 .lbl{font-size:9.5px;margin-bottom:3px}
+#drafts .box2 textarea{height:30px;font-size:11.5px;padding:4px 6px}
+#drafts .carousel{margin-top:6px;gap:6px}
+#drafts .gthumb{width:72px}#drafts .cview{width:72px;height:90px}
+#drafts .cview .nav{width:20px;height:20px;font-size:11px}#drafts .cview .x,#drafts .gthumb .x{width:18px;height:18px;font-size:9px}
+#drafts .dact{gap:6px;margin-top:6px;padding-top:6px}
+#drafts .ob{font-size:10px;padding:4px 8px}
+#drafts .lbl{margin:6px 0 2px}#drafts .srcs{font-size:10.5px}
+#drafts .sm{padding:3px 8px;font-size:10px;margin-top:4px}

@@ -48,7 +48,8 @@ function slots(st, top) {
 }
 function cover(ctx, im, r, p) {
   const k = Math.max(r.w / im.width, r.h / im.height) * (p.zoom || 1), dw = im.width * k, dh = im.height * k;
-  const mx = (dw - r.w) / 2, my = (dh - r.h) / 2; p.ox = Math.max(-mx, Math.min(mx, p.ox || 0)); p.oy = Math.max(-my, Math.min(my, p.oy || 0));
+  // zoom 1 = cover (frame filled edge to edge). Above 1 pans within the photo; below 1 (down to 0.5) the whole photo floats inside the frame.
+  const mx = Math.abs(dw - r.w) / 2, my = Math.abs(dh - r.h) / 2; p.ox = Math.max(-mx, Math.min(mx, p.ox || 0)); p.oy = Math.max(-my, Math.min(my, p.oy || 0));
   ctx.save(); ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip(); ctx.drawImage(im, r.x + (r.w - dw) / 2 + p.ox, r.y + (r.h - dh) / 2 + p.oy, dw, dh); ctx.restore();
 }
 function fitFont(ctx, weight, family, text, width) { ctx.font = `${weight} 100px ${family}`; return 100 * width / ctx.measureText(text).width; }
@@ -106,7 +107,7 @@ function ui() {
   const pct = Math.round((G.breakingRect || defBanner()).w / W * 100); $('#gBannerSize').value = pct; $('#gBannerV').textContent = `Banner size ${pct}%`;
   $('#gWm').setAttribute('aria-checked', G.watermark ? 'true' : 'false'); $('#gWmV').textContent = G.watermark ? 'On' : 'Off';
   $('#gSideRow').hidden = G.photos.length !== 3; $$('#gSideRow [data-side]').forEach(b => b.setAttribute('aria-pressed', b.dataset.side === (G.largeSide || 'left') ? 'true' : 'false'));
-  $('#gList').innerHTML = G.photos.map((p, i) => `<div class="prow" draggable="true" data-i="${i}"><div class="pth"><img src="${esc(proxied(p.src))}" alt=""><button type="button" class="px" data-gx="${i}" aria-label="Delete photo">×</button></div><div class="pc"><div class="pst">${esc(p.how || 'Photo ' + (i + 1))}</div><div class="grow"><span class="gsm">Zoom ${(p.zoom || 1).toFixed(1)}x</span><input type="range" min="1" max="4" step="0.01" value="${p.zoom || 1}" data-gz="${i}"></div><div class="grow"><button type="button" class="gbtn gbtn-sm" data-greset="${i}">Reset view</button><button type="button" class="gbtn gbtn-sm" data-grecenter="${i}">Re-center</button></div></div></div>`).join('');
+  $('#gList').innerHTML = G.photos.map((p, i) => `<div class="prow" draggable="true" data-i="${i}"><div class="pth"><img src="${esc(proxied(p.src))}" alt=""><button type="button" class="px" data-gx="${i}" aria-label="Delete photo">×</button></div><div class="pc"><div class="pst">${esc(p.how || 'Photo ' + (i + 1))}</div><div class="grow"><span class="gsm gzp">Zoom ${zpct(p.zoom)}</span><button type="button" class="gbtn gbtn-sm" data-gzs="${i}" data-d="-1" aria-label="Zoom out">−</button><input type="range" min="${ZMIN}" max="${ZMAX}" step="0.01" value="${p.zoom || 1}" data-gz="${i}" aria-label="Zoom"><button type="button" class="gbtn gbtn-sm" data-gzs="${i}" data-d="1" aria-label="Zoom in">+</button></div><div class="grow"><button type="button" class="gbtn gbtn-sm" data-gfit="${i}">Fit</button><button type="button" class="gbtn gbtn-sm" data-grecenter="${i}">Re-center</button></div></div></div>`).join('');
   $('#gInsetCtl').innerHTML = G.insetPhoto ? `<div class="prow" style="cursor:default"><div class="pth"><img src="${esc(proxied(G.insetPhoto.src))}" alt=""><button type="button" class="px" data-gxi="1" aria-label="Delete inset photo">×</button></div><div class="pc"><div class="grow"><span class="gsm">Inset size</span><input type="range" min="160" max="1000" step="1" value="${Math.round((G.insetRect || defInset()).w)}" id="gInsetSize"></div></div></div>` : '';
   $('#gDownload').hidden = !!ctxDraft.id; $('#gAttach').hidden = !ctxDraft.id;
   sizeUi();
@@ -119,18 +120,33 @@ function setInset(src) { G.insetPhoto = ph(src); G.insetRect ||= defInset(); G.i
 async function filesIn(files, inset = false) { const out = []; for (const f of files) if (/^image\//.test(f.type)) out.push(await MuseFB.fileToDataUrl(f, 2000)); if (!out.length) return; if (inset) setInset(out[0]); else addPhotos(out); }
 async function clipboardImages() { const out = []; const items = await navigator.clipboard.read(); for (const it of items) for (const ty of it.types) if (ty.startsWith('image/')) out.push(await MuseFB.fileToDataUrl(new File([await it.getType(ty)], 'p', { type: ty }), 2000)); return out; }
 // Auto-centering: face detection, then upper-center fallback.
+const ZMIN = 0.5, ZMAX = 4;
+function centerOn(p, im, r) { const k = Math.max(r.w / im.width, r.h / im.height) * (p.zoom || 1); p.ox = (0.5 - (p.fx ?? 0.5)) * im.width * k; p.oy = (0.5 - (p.fy ?? 0.5)) * im.height * k; }
+// Fit: back to fully filled (100%), centered on the face/subject found earlier.
+async function fit(i) { const p = G.photos[i]; if (!p) return; p.zoom = 1; const im = await loadImg(p.src); const r = slots(G, lastL.top)[i]; if (im && r) centerOn(p, im, r); else p.ox = p.oy = 0; ui(); redraw(); }
+// Zoom photo i to z around canvas point at (default: the frame's center), keeping that point fixed.
+function zoomAt(i, z, at) {
+  const p = G.photos[i], r = slots(G, lastL.top)[i]; if (!p || !r) return;
+  const z1 = p.zoom || 1, z2 = Math.max(ZMIN, Math.min(ZMAX, z)); const cx = r.x + r.w / 2, cy = r.y + r.h / 2, a = at || { x: cx, y: cy };
+  p.ox = (a.x - cx) - (a.x - cx - (p.ox || 0)) * (z2 / z1); p.oy = (a.y - cy) - (a.y - cy - (p.oy || 0)) * (z2 / z1); p.zoom = z2;
+}
+const zpct = z => Math.round((z || 1) * 100) + '%';
 async function recenter(i) {
   const p = G.photos[i]; if (!p) return; const im = await loadImg(p.src); if (!im) return;
   const r = slots(G, lastL.top)[i] || { w: W, h: H }; let fx = 0.5, fy = 0.3, how = 'Centered: upper-center';
   try { if ('FaceDetector' in window) { const faces = await new window.FaceDetector({ fastMode: true }).detect(im); if (faces.length) { const b = faces[0].boundingBox; fx = (b.x + b.width / 2) / im.width; fy = (b.y + b.height / 2) / im.height; how = 'Centered on face'; } } } catch { }
-  const k = Math.max(r.w / im.width, r.h / im.height) * (p.zoom || 1); p.ox = (0.5 - fx) * im.width * k; p.oy = (0.5 - fy) * im.height * k; p.how = how;
+  p.fx = fx; p.fy = fy; p.zoom = 1; centerOn(p, im, r); p.how = how;
   ui(); redraw();
 }
 function open({ draftId = '', gstate = null, headline = '', media = [] } = {}) {
   ctxDraft = { id: draftId };
-  if (gstate) { const g = JSON.parse(JSON.stringify(gstate)); delete g.apn; G = { ...blank(), ...g }; }
-  else { G = { ...blank(), headline }; const pics = (media || []).filter(m => !/^data:video/.test(m)).slice(0, 4); if (draftId) G.photos = pics.map(ph); }
+  // Auto-fill from the draft: headline, its 1-4 story photos (layout follows the count), Auto-fit on, rendered at once.
+  const pics = (media || []).filter(m => !/^data:video/.test(m)).slice(0, 4);
+  if (gstate) { const g = JSON.parse(JSON.stringify(gstate)); delete g.apn; G = { ...blank(), ...g }; if (!G.headline) { G.headline = headline; G.auto = true; } if (draftId && !G.photos.length) G.photos = pics.map(ph); }
+  else { G = { ...blank(), headline, auto: true }; if (draftId) G.photos = pics.map(ph); }
+  const fresh = G.photos.map((p, i) => (p.fx === undefined && !p.how ? i : -1)).filter(i => i >= 0);
   selected = null; $('#graphicModal').hidden = false; document.body.style.overflow = 'hidden'; ui(); redraw();
+  if (!gstate) setTimeout(() => fresh.forEach(i => recenter(i)), 400); // center new photos on the face/subject at 100%
 }
 function close() { $('#graphicModal').hidden = true; document.body.style.overflow = ''; }
 function autoState(headline, media) { const pics = media.filter(m => !/^data:video/.test(m)); return { ...blank(), headline, photos: pics.slice(0, 4).map(ph) }; }
@@ -144,7 +160,8 @@ function init() {
     if (!btn) return;
     if (btn.dataset.gx !== undefined) { G.photos.splice(Number(btn.dataset.gx), 1); ui(); return redraw(); }
     if (btn.dataset.gxi) { G.insetPhoto = null; selected = null; ui(); return redraw(); }
-    if (btn.dataset.greset !== undefined) { const p = G.photos[Number(btn.dataset.greset)]; if (p) { p.zoom = 1; p.ox = p.oy = 0; } ui(); return redraw(); }
+    if (btn.dataset.gfit !== undefined) return fit(Number(btn.dataset.gfit));
+    if (btn.dataset.gzs !== undefined) { const i = Number(btn.dataset.gzs), p = G.photos[i]; if (p) zoomAt(i, (p.zoom || 1) * (btn.dataset.d === '1' ? 1.1 : 1 / 1.1)); ui(); return redraw(); }
     if (btn.dataset.grecenter !== undefined) return recenter(Number(btn.dataset.grecenter));
     if (btn.dataset.side) { G.largeSide = btn.dataset.side; ui(); return redraw(); }
     switch (id) {
@@ -168,7 +185,7 @@ function init() {
   $('#gAuto').addEventListener('change', e => { G.auto = e.target.checked; if (!G.auto) G.size = shownSize(); redraw(); });
   modal.addEventListener('input', e => {
     const t = e.target;
-    if (t.dataset.gz !== undefined) { const p = G.photos[Number(t.dataset.gz)]; if (p) { p.zoom = Number(t.value); t.closest('.grow').querySelector('.gsm').textContent = `Zoom ${p.zoom.toFixed(1)}x`; redraw(); } }
+    if (t.dataset.gz !== undefined) { const p = G.photos[Number(t.dataset.gz)]; if (p) { zoomAt(Number(t.dataset.gz), Number(t.value)); t.closest('.grow').querySelector('.gzp').textContent = `Zoom ${zpct(p.zoom)}`; redraw(); } }
     if (t.id === 'gInsetSize') { const r = G.insetRect ||= defInset(), v = Number(t.value); r.x += (r.w - v) / 2; r.y += (r.h - v) / 2; r.w = r.h = v; selected = 'inset'; redraw(); }
     if (t.id === 'gBannerSize') { const r = G.breakingRect ||= defBanner(), v = W * Number(t.value) / 100, cx = r.x + r.w / 2, by = r.y + r.h; r.w = v; r.h = v / BANNER_AR; r.x = cx - v / 2; r.y = by - r.h; $('#gBannerV').textContent = `Banner size ${t.value}%`; selected = 'banner'; redraw(); }
   });
@@ -204,10 +221,10 @@ function init() {
     if (G.breaking && inR(p, G.breakingRect)) return { kind: 'banner' };
     const rs = slots(G, lastL.top); for (let i = 0; i < rs.length; i++) if (inR(p, rs[i]) && G.photos[i]) return { kind: 'photo', i }; return null;
   };
-  const scaleTarget = (h, k) => {
+  const scaleTarget = (h, k, at) => {
     if (h.kind === 'banner') { const r = G.breakingRect, nw = Math.max(W * 0.4, Math.min(W * 1.6, r.w * k)), cx = r.x + r.w / 2, cy = r.y + r.h / 2; r.w = nw; r.h = nw / BANNER_AR; r.x = cx - nw / 2; r.y = cy - r.h / 2; }
     else if (h.kind === 'inset') { const r = G.insetRect, nw = Math.max(160, Math.min(1000, r.w * k)), cx = r.x + r.w / 2, cy = r.y + r.h / 2; r.w = r.h = nw; r.x = cx - nw / 2; r.y = cy - nw / 2; }
-    else if (h.kind === 'photo') { const q = G.photos[h.i]; q.zoom = Math.max(1, Math.min(4, q.zoom * k)); }
+    else if (h.kind === 'photo') zoomAt(h.i, (G.photos[h.i].zoom || 1) * k, at);
   };
   const ptrs = new Map(); let drag = null, pinch = null;
   c.addEventListener('pointerdown', e => {
@@ -219,7 +236,7 @@ function init() {
   });
   c.addEventListener('pointermove', e => {
     if (!ptrs.has(e.pointerId)) return; const p = pt(e); ptrs.set(e.pointerId, p);
-    if (pinch && ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); scaleTarget(pinch.h, d / pinch.d); pinch.d = d; ui(); return redraw(); }
+    if (pinch && ptrs.size === 2) { const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y); scaleTarget(pinch.h, d / pinch.d, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); pinch.d = d; ui(); return redraw(); }
     if (!drag) return; const dx = p.x - drag.x, dy = p.y - drag.y; drag.x = p.x; drag.y = p.y;
     if (drag.kind === 'photo') { const q = G.photos[drag.i]; q.ox += dx; q.oy += dy; }
     if (drag.kind === 'banner') { G.breakingRect.x += dx; G.breakingRect.y += dy; }
@@ -228,8 +245,8 @@ function init() {
   });
   const up = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) drag = null; };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
-  c.addEventListener('wheel', e => { const h = hit(pt(e)); if (!h) return; e.preventDefault(); scaleTarget(h, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002))); ui(); redraw(); }, { passive: false });
-  c.addEventListener('dblclick', e => { const h = hit(pt(e)); if (h?.kind === 'photo') { const q = G.photos[h.i]; q.zoom = 1; q.ox = q.oy = 0; ui(); redraw(); } });
+  c.addEventListener('wheel', e => { const h = hit(pt(e)); if (!h) return; e.preventDefault(); scaleTarget(h, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), pt(e)); ui(); redraw(); }, { passive: false });
+  c.addEventListener('dblclick', e => { const h = hit(pt(e)); if (h?.kind === 'photo') fit(h.i); });
   document.addEventListener('keydown', e => { if (!modal.hidden && e.key === 'Escape') close(); });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
