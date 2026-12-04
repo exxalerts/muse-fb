@@ -17,3 +17,12 @@ See `.env.example`. Captions need `AI_API_KEY`. X feeds need the sheet to be rea
 
 ## Run locally
 `node server/index.js` → http://localhost:10000
+
+## Muse write-up bridge
+
+With `CAPTION_SOURCE=muse` (default), Start Post builds the draft, story and graphic and marks the caption **Waiting for Muse**. Captions are filled through:
+
+- `GET /api/muse/pending` - drafts waiting for a caption (id, headline, url, summary, postedBy, template)
+- `POST /api/muse/caption` `{id, caption}` - fills one caption
+
+Both need `Authorization: Bearer $MUSE_BRIDGE_TOKEN`. Set `CAPTION_SOURCE=xai` to switch back to AI captions.

@@ -178,3 +178,4 @@ table.sheet{width:100%;border-collapse:collapse;background:var(--card);border:1p
 .tgl input{display:none}.tgl i{width:36px;height:20px;border-radius:10px;background:#9ca3af;position:relative;transition:background .15s}
 .tgl i::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}
 .tgl input:checked+i{background:#22c55e}.tgl input:checked+i::after{left:18px}
+.note.muse{color:#8b5cf6;font-weight:700}

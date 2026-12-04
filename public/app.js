@@ -61,7 +61,7 @@ function draftHtml(d) {
     ${writing ? '<div class="dots"><i></i><i></i><i></i></div>' : `
     <div class="wc ${n && range(n) !== 'In range' ? 'bad' : ''}">${n} words<span>${n ? range(n) : ''}</span></div>
     <textarea class="cap" data-id="${d.id}">${esc(cap)}</textarea>`}
-    ${d.note && !writing ? `<div class="note err">${esc(d.note)}</div>` : ''}
+    ${d.status === 'muse' ? '<div class="note muse">Waiting for Muse</div>' : d.note && !writing ? `<div class="note err">${esc(d.note)}</div>` : ''}
     <div class="box2">
       <div class="lbl" style="margin-top:0">Add a source</div>
       <textarea class="srcin" data-id="${d.id}" placeholder="Paste a link to another article about this story, or paste the article text"></textarea>
@@ -96,7 +96,7 @@ function renderDrafts() {
 // Auto-build a graphic once a caption lands: one photo for one central person, split for two.
 async function autoGraphics() {
   for (const d of S.drafts) {
-    if (d.graphic || d.autoGraphic || d.status !== 'ready' || !d.media.length || autoTried.has(d.id)) continue;
+    if (d.graphic || d.autoGraphic || !['ready', 'muse'].includes(d.status) || !d.media.length || autoTried.has(d.id)) continue;
     autoTried.add(d.id);
     const txt = (d.title + ' ' + d.caption).toLowerCase();
     const people = [...S.roster.heroes, ...S.roster.villains].filter(n => txt.includes(n.split(' ').pop().toLowerCase())).length;

@@ -9,6 +9,10 @@ services:
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
+      - key: CAPTION_SOURCE
+        value: muse
+      - key: MUSE_BRIDGE_TOKEN
+        sync: false
       - key: AI_API_KEY
         sync: false
       - key: AI_BASE_URL

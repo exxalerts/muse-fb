@@ -19,6 +19,8 @@ export const ROSTER = {
   heroes: list(process.env.HEROES_ROSTER, 'Nick Shirley,Marco Rubio,Clarence Thomas,Josh Hawley,Mike Johnson'),
   villains: list(process.env.VILLAINS_ROSTER, 'Ilhan Omar,Zohran Mamdani,Abdul El Sayed,Michelle Obama,Gavin Newsom'),
 };
+const CAPTION_SOURCE = (process.env.CAPTION_SOURCE || 'muse').toLowerCase(); // 'muse' (default): write-ups come from Muse via /api/muse/*; 'xai': AI captions
+const MUSE_WAIT = 'Waiting for Muse';
 const CAP = 25, KEEP_MS = 24 * 3600e3, MAX_AGE = 7 * 864e5, LINK_MS = 24 * 3600e3;
 const EVERY = { heroes: 15 * 60e3, villains: 15 * 60e3, top3: 60 * 60e3, xposts: 120 * 60e3 };
 const running = {};
@@ -101,6 +103,7 @@ async function sourceFrom(input) {
   return { url: '', title: '', text: input.slice(0, 14000), desc: '', photos: [], ok: input.length > 0, pasted: true };
 }
 async function writeCaption(d, { prev = '' } = {}) {
+  if (CAPTION_SOURCE !== 'xai') { if (!d.caption) { d.status = 'muse'; d.note = MUSE_WAIT; } d.updatedAt = Date.now(); save('drafts'); return; }
   d.status = 'writing'; d.writingSince = Date.now(); d.note = ''; save('drafts');
   try {
     const c = await caption({ title: d.title, sources: d.sources, prev });
@@ -121,6 +124,7 @@ async function runDraft(d) {
       } else if (item.pasted) d.sources.push({ url: '', title: '', text: item.text || '' });
       else {
         const s = await sourceFrom(item.url);
+        if (!s.ok && CAPTION_SOURCE !== 'xai') { d.sources.push({ url: item.url, title: item.title || '', text: '', desc: item.summary || '' }); if (item.image) d.media.push(item.image); d.media = [...new Set(d.media)].slice(0, 20); d.status = 'muse'; d.note = MUSE_WAIT; save('drafts'); return; }
         if (!s.ok) { d.status = 'error'; d.note = 'The full article could not be read, so no caption was written. Add a source or write the caption yourself.'; if (item.image) d.media.push(item.image); save('drafts'); return; }
         d.sources.push({ ...s, title: s.title || item.title });
         d.media.push(...[item.image, ...(s.photos || [])].filter(Boolean));
@@ -153,7 +157,7 @@ function addLinkCard(url, by, a = {}, draftId = '') {
 function json(res, code, obj) { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(b); }
 async function body(req, max = 20e6) { const ch = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Error('too large'); ch.push(c); } const s = Buffer.concat(ch).toString('utf8'); return s ? JSON.parse(s) : {}; }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
-const keys = () => ({ ai: hasAI(), aiModel: ai.model, sheetCsv: !!(process.env.SHEET_CSV_URL_TOP3 || process.env.SHEET_CSV_URL_XPOSTS), serviceAccount: !!process.env.GOOGLE_SERVICE_ACCOUNT_JSON, x: !!process.env.X_BEARER_TOKEN, store: store.backend() });
+const keys = () => ({ ai: hasAI(), aiModel: ai.model, captionSource: CAPTION_SOURCE, museBridge: !!process.env.MUSE_BRIDGE_TOKEN, sheetCsv: !!(process.env.SHEET_CSV_URL_TOP3 || process.env.SHEET_CSV_URL_XPOSTS), serviceAccount: !!process.env.GOOGLE_SERVICE_ACCOUNT_JSON, x: !!process.env.X_BEARER_TOKEN, store: store.backend() });
 const pub = () => ({ settings: state.settings, drafts: state.drafts, posted: state.posted, sheet: state.sheet, links: state.links, heroes: state.heroes, villains: state.villains, xposts: state.xposts, top3: state.top3, updated: state.updated, status: state.status, refreshing: Object.keys(running), quiet: quiet(), keys: keys(), roster: ROSTER, now: Date.now() });
 
 function privateHost(h) { return /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|\[?::1\]?$|metadata)/i.test(h); }
@@ -169,11 +173,43 @@ async function imgProxy(res, u) {
   } catch (e) { json(res, 502, { error: e.message }); }
 }
 
+// ---------- Muse write-up handoff (bearer token MUSE_BRIDGE_TOKEN) ----------
+function bridgeOk(req) {
+  const tok = process.env.MUSE_BRIDGE_TOKEN || '', h = String(req.headers.authorization || '');
+  const got = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+  if (!tok || !got) return false;
+  const a = Buffer.from(tok), b = Buffer.from(got);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const tplOf = d => d.gstate ? (d.gstate.tp ? 'TP' : d.gstate.breaking ? 'BREAKING' : 'APN') : 'APN';
+function summaryOf(d) {
+  const s = d.sources[0] || {};
+  const t = (s.desc || '').trim() || (s.text || '').split('\n\n').slice(0, 2).join(' ');
+  return t.replace(/\s+/g, ' ').slice(0, 700);
+}
+async function museApi(req, res, m, seg) {
+  if (!process.env.MUSE_BRIDGE_TOKEN) return json(res, 503, { error: 'Muse bridge is not configured' });
+  if (!bridgeOk(req)) return json(res, 401, { error: 'Unauthorized' });
+  if (m === 'GET' && seg[1] === 'pending') {
+    return json(res, 200, { drafts: state.drafts.filter(d => d.status === 'muse' || (!d.caption && d.status !== 'writing')).map(d => ({ id: d.id, headline: d.title, url: d.url, source: d.src, summary: summaryOf(d), postedBy: d.by || '', template: tplOf(d), createdAt: d.createdAt, sources: d.sources.filter(x => x.url).map(x => x.url) })) });
+  }
+  if (m === 'POST' && seg[1] === 'caption') {
+    const b = await body(req, 1e6);
+    const d = state.drafts.find(x => x.id === b.id) || state.sheet.find(x => x.id === b.id);
+    if (!d) return json(res, 404, { error: 'draft not found' });
+    const c = String(b.caption || '').trim(); if (!c) return json(res, 400, { error: 'caption required' });
+    d.caption = c.slice(0, 20000); d.headline = (d.caption.split('\n').find(l => l.trim()) || '').trim(); d.status = 'ready'; d.note = ''; d.captionBy = 'muse'; d.updatedAt = Date.now();
+    save('drafts', 'sheet'); return json(res, 200, { ok: true, id: d.id, words: words(d.caption) });
+  }
+  return json(res, 404, { error: 'not found' });
+}
+
 async function api(req, res, p, q) {
   const m = req.method, seg = p.split('/').filter(Boolean).slice(1);
   if (m === 'GET' && p === '/api/state') { prune(); return json(res, 200, pub()); }
   if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, keys: keys(), updated: state.updated, status: state.status, roster: ROSTER });
   if (m === 'GET' && p === '/api/img') return imgProxy(res, q.get('u') || '');
+  if (seg[0] === 'muse') return museApi(req, res, m, seg);
   if (m !== 'GET' && req.headers['x-muse-fb'] !== '1') return json(res, 403, { error: 'Forbidden' });
   const b = m === 'POST' ? await body(req) : {};
 
@@ -254,4 +290,4 @@ const server = http.createServer(async (req, res) => {
 
 await store.init(process.env.DATA_DIR || path.join(ROOT, 'data'));
 // Facebook Page feed / Instagram publishing are not part of this site (removed / blocked in Muse).
-server.listen(PORT, process.env.HOST || '0.0.0.0', () => { log(`muse.fb on :${PORT} · store=${store.backend()} · ai=${hasAI()} · quiet=${quiet()}`); tick(); setInterval(tick, 60e3); });
+server.listen(PORT, process.env.HOST || '0.0.0.0', () => { log(`muse.fb on :${PORT} · store=${store.backend()} · captions=${CAPTION_SOURCE} · ai=${hasAI()} · quiet=${quiet()}`); tick(); setInterval(tick, 60e3); });
