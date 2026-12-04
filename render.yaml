@@ -1,0 +1,27 @@
+# muse.fb — its own Render web service (not shared with any other app).
+services:
+  - type: web
+    name: muse-fb
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.x.ai/v1
+      - key: AI_MODEL
+        value: grok-4
+      - key: REDIS_URL
+        sync: false
+      - key: SHEET_CSV_URL_TOP3
+        sync: false
+      - key: SHEET_CSV_URL_XPOSTS
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: X_BEARER_TOKEN
+        sync: false

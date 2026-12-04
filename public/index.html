@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>American Patriot News · muse.fb</title>
+<meta name="theme-color" content="#0f1520">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@700;800;900&family=Roboto+Condensed:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+<script>try{const t=localStorage.getItem('musefb-theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+</head>
+<body>
+<header class="bar">
+  <div class="bar-in">
+    <div class="brand" data-act="home"><span class="dot">APN</span><span>American Patriot News</span></div>
+    <div class="left">
+      <div class="dd">
+        <button class="btn" data-act="posted-menu" id="postedBtn">Posted (0)</button>
+        <div class="dd-menu" id="postedMenu" hidden></div>
+      </div>
+      <button class="btn" data-act="tab-sheet" id="sheetBtn">Spreadsheet (0)</button>
+    </div>
+    <div class="right">
+      <button class="btn blue" data-act="link-open">Link</button>
+      <button class="btn" data-act="nolink-open">No Link</button>
+      <button class="btn" data-act="graphic-open">Graphic</button>
+      <button class="btn icon" data-act="refresh-all" title="Refresh everything"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.9-3.9M4 4v4h4M4 13a8 8 0 0 0 14.9 3.9M20 20v-4h-4"/></svg></button>
+      <button class="switch" data-act="theme" id="themeBtn" title="Dark mode" aria-label="Toggle dark mode"><i></i></button>
+    </div>
+  </div>
+</header>
+
+<main id="dash" class="wrap">
+  <section class="top3 panel" id="top3"></section>
+  <h2 class="sec">Post Drafts</h2>
+  <div id="drafts"></div>
+  <section class="cols">
+    <div class="col heroes" id="col-heroes"></div>
+    <div class="col villains" id="col-villains"></div>
+    <div class="col xposts" id="col-xposts"></div>
+    <div class="col links" id="col-links"></div>
+  </section>
+</main>
+
+<main id="postedView" class="wrap" hidden></main>
+<main id="sheetView" class="wrap" hidden></main>
+
+<div class="modal" id="linkModal" hidden><div class="box">
+  <h3>Add a link</h3><p class="muted">The card goes in the Links column and is deleted 24 hours after it was added.</p>
+  <input id="linkUrl" placeholder="Paste a link (article, X post, video…)">
+  <input id="linkBy" placeholder="Your name or account (e.g. APN)" maxlength="40">
+  <div class="row end"><button class="btn" data-act="modal-close">Cancel</button><button class="btn blue" data-act="link-add">Add link</button></div>
+</div></div>
+
+<div class="modal" id="nolinkModal" hidden><div class="box">
+  <h3>No Link post</h3><p class="muted">Paste the story text. A draft is written from it with no source link.</p>
+  <input id="nolinkTitle" placeholder="Headline (optional)">
+  <textarea id="nolinkText" rows="9" placeholder="Paste the article or story text"></textarea>
+  <div class="row end"><button class="btn" data-act="modal-close">Cancel</button><button class="btn red" data-act="nolink-add">Start Post</button></div>
+</div></div>
+
+<div class="modal" id="markModal" hidden><div class="box small">
+  <h3>Posted on</h3><p class="muted">Mark which accounts posted this story.</p>
+  <div class="marks" id="markBox"></div>
+  <div class="row end"><button class="btn" data-act="modal-close">Cancel</button><button class="btn blue" data-act="marks-save">Save</button></div>
+</div></div>
+
+<div class="modal wide" id="graphicModal" hidden><div class="box gbox">
+  <div class="ghead"><h3>Graphic</h3><button class="btn icon" data-act="modal-close" title="Close">✕</button></div>
+  <div class="gwrap">
+    <div class="gcanvas"><canvas id="gc" width="1080" height="1350"></canvas><p class="muted tiny">1080 × 1350 · drag a photo to move it, scroll to zoom</p></div>
+    <div class="gctl">
+      <label>Template</label><div class="seg" id="gTpl"><button data-v="tp">TP Post</button><button data-v="breaking">BREAKING</button><button data-v="inset">Inset</button></div>
+      <label>Layout</label><div class="seg" id="gLayout"><button data-v="single">Single</button><button data-v="split">Split</button><button data-v="triple">Triple</button><button data-v="quad">Quad</button></div>
+      <label>Headline</label><textarea id="gText" rows="4" placeholder="Headline on the graphic"></textarea>
+      <label>Photos <span class="muted tiny" id="gSlotHint"></span></label>
+      <div class="slots" id="gSlots"></div>
+      <div class="gpics" id="gPics"></div>
+      <div class="row"><input id="gUrl" placeholder="Paste an image link"><button class="btn" data-act="g-addurl">Add</button></div>
+      <label class="btn file">Upload photo<input type="file" id="gFile" accept="image/*" multiple hidden></label>
+      <label>Zoom</label><input type="range" id="gZoom" min="1" max="3" step="0.01" value="1">
+      <div class="row end"><button class="btn" id="gToDraft" data-act="g-todraft" hidden>Add to draft media</button><button class="btn red" data-act="g-download">Download PNG</button></div>
+    </div>
+  </div>
+</div></div>
+
+<div id="toast" hidden></div>
+<script src="/graphic.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
