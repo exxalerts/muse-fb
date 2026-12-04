@@ -226,7 +226,11 @@ async function api(req, res, p, q) {
   if (m === 'POST' && p === '/api/refresh') { const cols = b.col && b.col !== 'all' ? [b.col] : Object.keys(EVERY); await Promise.all(cols.filter(c => EVERY[c]).map(c => refresh(c))); return json(res, 200, pub()); }
   if (m === 'POST' && p === '/api/restore') {
     let n = 0;
-    for (const k of ['drafts', 'posted', 'sheet', 'links']) if (Array.isArray(b[k]) && !state[k].length && b[k].length) { state[k] = b[k].slice(0, 500); save(k); n++; }
+    // merge: add items the server is missing (by id); never overwrite what is already here
+    for (const k of ['drafts', 'posted', 'sheet', 'links']) if (Array.isArray(b[k]) && b[k].length) {
+      const have = new Set(state[k].map(x => x.id)); const add = b[k].filter(x => x && x.id && !have.has(x.id));
+      if (add.length) { state[k] = [...state[k], ...add].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, 500); save(k); n++; }
+    }
     if (b.settings && n) { state.settings = { ...state.settings, ...b.settings }; save('settings'); }
     return json(res, 200, { restored: n, ...pub() });
   }
