@@ -156,9 +156,21 @@ function render() {
   if (view === 'sheet') renderSheet();
 }
 async function load() {
-  try { S = await call('GET', '/api/state'); render(); } catch (e) { console.warn(e); }
+  try { S = await call('GET', '/api/state'); await backup(); render(); } catch (e) { console.warn(e); }
   const busy = S && (S.refreshing.length || S.drafts.some(d => d.status === 'writing'));
   clearTimeout(load.t); load.t = setTimeout(load, busy ? 3000 : 20000);
+}
+// When the server has no Key Value, it keeps data on its own disk, which a free-plan restart wipes.
+// This browser keeps a copy and puts it back if the server comes back empty.
+let restored = false;
+async function backup() {
+  if (S.keys.store !== 'file') return;
+  const K = ['drafts', 'posted', 'sheet', 'links'], empty = K.every(k => !S[k].length);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('musefb-backup') || 'null'); } catch { }
+  if (empty && saved && !restored && K.some(k => saved[k]?.length)) { restored = true; S = await call('POST', '/api/restore', saved); if (S.restored) toast('Restored your drafts, Posted, Spreadsheet and Links from this browser'); return; }
+  const strip = d => ({ ...d, media: (d.media || []).filter(m => !m.startsWith('data:')) });
+  const links = S.links.filter(l => Date.now() - l.addedAt < 864e5);
+  try { localStorage.setItem('musefb-backup', JSON.stringify({ drafts: S.drafts.map(strip), posted: S.posted, sheet: S.sheet, links, settings: S.settings, at: Date.now() })); } catch { }
 }
 window.MuseFB = { get state() { return S; }, reload: load, call, toast };
 

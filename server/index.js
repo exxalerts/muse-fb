@@ -149,6 +149,12 @@ async function api(req, res, p, q) {
   if (m === 'POST' && p === '/api/settings') { if (['dark', 'light'].includes(b.theme)) state.settings.theme = b.theme; if (typeof b.linkMode === 'boolean') state.settings.linkMode = b.linkMode; save('settings'); return json(res, 200, state.settings); }
   if (m === 'POST' && p === '/api/refresh') { const cols = b.col && b.col !== 'all' ? [b.col] : Object.keys(EVERY); await Promise.all(cols.filter(c => EVERY[c]).map(c => refresh(c, { force: true }))); return json(res, 200, pub()); }
 
+  if (m === 'POST' && p === '/api/restore') { // browser backup re-seeds an empty server after a free-plan restart (file storage only)
+    let n = 0;
+    for (const k of ['drafts', 'posted', 'sheet', 'links']) if (Array.isArray(b[k]) && !state[k].length && b[k].length) { state[k] = b[k].slice(0, 500); save(k); n++; }
+    if (b.settings && n) { state.settings = { ...state.settings, ...b.settings }; save('settings'); }
+    return json(res, 200, { restored: n, ...pub() });
+  }
   if (seg[0] === 'drafts') {
     if (m === 'POST' && seg.length === 1) { if (!b.item) return json(res, 400, { error: 'item required' }); const d = await startDraft(b.item); return json(res, 200, d); }
     const d = draft(seg[1]); if (!d) return json(res, 404, { error: 'draft not found' });
