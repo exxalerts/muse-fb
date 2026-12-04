@@ -235,6 +235,7 @@ async function api(req, res, p, q) {
     return json(res, 200, { restored: n, ...pub() });
   }
   // Start Post from a card
+  if (m === 'GET' && p === '/api/drafts') return json(res, 200, { drafts: state.drafts }); // drafts-only poll while write-ups are pending
   if (m === 'POST' && p === '/api/drafts') {
     const it = b.item; if (!it) return json(res, 400, { error: 'item required' });
     if (it.kind === 'x' && state.posted.some(x => x.key === storyKey(it))) return json(res, 409, { error: 'This post has already been posted.' });

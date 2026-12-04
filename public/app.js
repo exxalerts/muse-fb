@@ -181,11 +181,31 @@ async function backup() {
   const strip = d => ({ ...d, media: (d.media || []).filter(m => !m.startsWith('data:')), gstate: null });
   try { localStorage.setItem('musefb-backup2', JSON.stringify({ drafts: S.drafts.map(strip), posted: S.posted.map(strip), sheet: S.sheet.map(strip), links: S.links, settings: S.settings, at: Date.now() })); } catch { try { localStorage.setItem('musefb-backup2', JSON.stringify({ drafts: S.drafts.map(d => ({ ...strip(d), graphic: '' })), posted: S.posted.map(d => ({ ...strip(d), graphic: '' })), sheet: S.sheet.map(d => ({ ...strip(d), graphic: '' })), links: S.links, settings: S.settings })); } catch { } }
 }
+// Drafts-only poll: every 10s while a write-up is pending (Waiting for Muse or generating), fetch just the drafts
+// and patch only the cards whose caption/status changed. Other sections are untouched; it stops when nothing waits.
+const pending = d => d.status === 'writing' || (d.status === 'muse' && !d.caption);
+function startDraftPoll() { if (!S || pollDrafts.t || !S.drafts.some(pending)) return; pollDrafts.t = setTimeout(pollDrafts, 10000); }
+async function pollDrafts() {
+  pollDrafts.t = 0;
+  try {
+    const { drafts } = await call('GET', '/api/drafts'); let landed = false;
+    for (const nd of drafts) {
+      const i = S.drafts.findIndex(x => x.id === nd.id); if (i < 0) continue; const od = S.drafts[i];
+      if (od.status === nd.status && od.caption === nd.caption && od.note === nd.note && (od.graphic || '').length === (nd.graphic || '').length) continue;
+      const el = document.querySelector(`#drafts .draft[data-id="${nd.id}"]`), a = document.activeElement;
+      if (edits[nd.id] !== undefined || (el && a && el.contains(a) && a.tagName === 'TEXTAREA')) continue; // never touch what the user is typing
+      S.drafts[i] = nd; if (!pending(nd)) landed = true;
+      if (el && view === 'dash') { const src = el.querySelector('.srcin')?.value || ''; el.outerHTML = draftHtml(nd); if (src) { const t = document.querySelector(`#drafts .srcin[data-id="${nd.id}"]`); if (t) t.value = src; } }
+    }
+    if (landed) autoGraphics();
+  } catch (e) { console.warn('draft poll', e); }
+  startDraftPoll();
+}
 async function load() {
   try { S = await call('GET', '/api/state'); await backup(); render(); autoGraphics(); } catch (e) { console.warn(e); }
-  const busy = S && (S.refreshing.length || S.drafts.some(d => d.status === 'writing'));
-  const waiting = S && S.drafts.some(d => d.status === 'muse' && !d.caption); // poll every 10s so Muse's write-up swaps in without a reload
-  clearTimeout(load.t); load.t = setTimeout(load, busy ? 2500 : waiting ? 10000 : 20000);
+  const busy = S && S.refreshing.length; // feeds keep their normal refresh; waiting write-ups never speed this up
+  clearTimeout(load.t); load.t = setTimeout(load, busy ? 2500 : 20000);
+  startDraftPoll();
 }
 function fileToDataUrl(file, max = 1350) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const im = new Image(); im.onload = () => { const k = Math.min(1, max / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.88)); }; im.onerror = rej; im.src = r.result; }; r.onerror = rej; r.readAsDataURL(file); });
