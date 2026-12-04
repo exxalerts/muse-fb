@@ -55,10 +55,10 @@ export function rowsToPosts(rows) {
   const head = rows[0].map(h => String(h).toLowerCase().trim());
   const find = (...res) => { for (const re of res) { const i = head.findIndex(h => re.test(h)); if (i >= 0) return i; } return -1; };
   const c = {
-    text: find(/^(text|tweet|post|content|body|full.?text)/, /text|tweet|content/),
+    text: find(/^headline/, /^(text|tweet|post|content|body|full.?text)/, /text|tweet|content/),
     url: find(/^(url|link|tweet.?url|post.?url)$/, /url|link/),
-    name: find(/^(name|author|display)/, /author.?name|user.?name$|display/),
-    handle: find(/handle|screen|username|^account|^user$/),
+    name: find(/^(name|author|display)/, /author.?name|display/),
+    handle: find(/x account|account|handle|screen|username|^user$/),
     views: find(/view|impression/), likes: find(/like|favou?rite/), reposts: find(/retweet|repost/),
     date: find(/^(date|time|created|posted|timestamp)/, /date|time|created/),
     image: find(/image|photo|media/), rank: find(/^(rank|#|no\.?)$/),
@@ -70,8 +70,8 @@ export function rowsToPosts(rows) {
     const url = hasHead ? at(r, c.url) : (r.find(x => /https?:\/\/(x|twitter)\.com\//.test(x)) || '');
     const text = hasHead ? at(r, c.text) : (r.slice().sort((a, b) => String(b).length - String(a).length)[0] || '');
     let handle = at(r, c.handle).replace(/^@/, '') || (url.match(/(?:x|twitter)\.com\/([^/]+)\/status/) || [])[1] || '';
-    const ts = Date.parse(at(r, c.date)) || 0;
-    return { id: 'x|' + ((url.match(/status\/(\d+)/) || [])[1] || url || k), kind: 'x', text, url, name: at(r, c.name) || handle, handle, views: num(at(r, c.views)), likes: num(at(r, c.likes)), reposts: num(at(r, c.reposts)), ts, image: at(r, c.image), rank: Number(at(r, c.rank)) || 0 };
+    const dateText = at(r, c.date), ts = Date.parse(dateText.replace(' - ', ' ')) || 0;
+    return { id: 'x|' + ((url.match(/status\/(\d+)/) || [])[1] || url || k), kind: 'x', text, url, name: at(r, c.name) || handle, handle, views: num(at(r, c.views)), likes: num(at(r, c.likes)), reposts: num(at(r, c.reposts)), ts, dateText, image: at(r, c.image), rank: Number(at(r, c.rank)) || 0 };
   }).filter(p => p.text || p.url);
 }
 
@@ -90,9 +90,9 @@ async function xApi(which) {
 
 export async function loadX(which) {
   const max = which === 'top3' ? 3 : 15;
-  const order = posts => { const ranked = posts.some(p => p.rank) ? posts.sort((a, b) => (a.rank || 1e9) - (b.rank || 1e9)) : posts.sort((a, b) => b.views - a.views || b.likes - a.likes); return ranked.slice(0, max).map((p, i) => ({ ...p, rank: i + 1 })); };
+  const order = (posts, sheet) => (sheet ? posts : posts.sort((a, b) => b.views - a.views || b.likes - a.likes)).slice(0, max).map((p, i) => ({ ...p, rank: p.rank || i + 1 })); // sheet order is kept as-is
   let err = '';
-  try { const { rows, via } = await sheetRows(which); return { items: order(rowsToPosts(rows)), via }; } catch (e) { err = e.message; }
+  try { const { rows, via } = await sheetRows(which); return { items: order(rowsToPosts(rows), true), via }; } catch (e) { err = e.message; }
   try { const x = await xApi(which); if (x) return { items: order(x), via: 'X API' }; } catch (e) { err += '; ' + e.message; }
   throw new Error(err + ' — set SHEET_CSV_URL_' + (which === 'top3' ? 'TOP3' : 'XPOSTS') + ', GOOGLE_SERVICE_ACCOUNT_JSON or X_BEARER_TOKEN');
 }

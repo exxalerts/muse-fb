@@ -54,7 +54,8 @@ export async function article(url) {
   if (!r.ok || !r.data) return { ok: false, url, error: r.error || 'HTTP ' + r.status };
   const html = r.data, base = r.url || url;
   const title = metaTag(html, ['og:title', 'twitter:title']) || strip(tag(html, 'title'));
-  const image = abs(metaTag(html, ['og:image', 'og:image:secure_url', 'og:image:url', 'twitter:image', 'twitter:image:src']), base);
+  let image = abs(metaTag(html, ['og:image', 'og:image:secure_url', 'og:image:url', 'twitter:image', 'twitter:image:src']), base);
+  if (image && (/msn\.com\/[a-z-]+\/news\//i.test(image) || image.split('?')[0] === base.split('?')[0])) image = ''; // page URL, not a photo
   const desc = metaTag(html, ['og:description', 'description', 'twitter:description']);
   const site = metaTag(html, ['og:site_name']) || hostLabel(base);
   const body = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>/gi, ' ');
@@ -69,14 +70,23 @@ export async function article(url) {
 }
 export const hostLabel = u => { try { return new URL(u).hostname.replace(/^www\./, '').split('.').slice(-2, -1)[0].toUpperCase(); } catch { return 'WEB'; } };
 
-// News about one person in the last day. Bing News gives the publisher URL and a photo;
-// Google News RSS is the backup (its links can't be resolved to photos from a cloud host, so those need og:image from a direct link).
+// Top national outlets (Fox and NY Post recur in the Muse dashboard). "X on MSN" / "X via Yahoo" count as X.
+export const NATIONAL = /^(fox news|fox business|new york post|ny ?post|cnn|nbc news|abc news|cbs news|associated press|ap news|reuters|the washington post|washington post|the new york times|new york times|the wall street journal|wall street journal|usa today|politico|the hill|axios|newsweek|washington examiner|the washington times|washington times|daily wire|the daily wire|breitbart|daily caller|the daily caller|npr|bloomberg|time|the independent|daily mail|nypost|foxnews|townhall|the blaze|theblaze|national review|the federalist|newsmax|semafor|the atlantic|msnbc|ms now)$/i;
+export const outlet = src => String(src || '').replace(/\s+(on|via)\s+(msn|yahoo).*$/i, '').trim();
+export const isNational = src => NATIONAL.test(outlet(src));
+
+// News about one person in the last day, newest first. Bing News gives the publisher URL and a photo;
+// Google News RSS is the backup (its links can't be resolved to photos from a cloud host).
 export async function searchPerson(name, hours = 24) {
   const cut = Date.now() - hours * 3600e3, q = encodeURIComponent(`"${name}"`);
   let items = [];
   const b = await get(`https://www.bing.com/news/search?q=${q}&format=rss&qft=sortbydate%3d%221%22`);
   if (b.ok) items = parseRss(b.data);
   if (!items.length) { const g = await get(`https://news.google.com/rss/search?q=${q}+when:1d&hl=en-US&gl=US&ceid=US:en`); if (g.ok) items = parseRss(g.data); }
+  if (!b.ok && !items.length) throw new Error('news search unavailable (HTTP ' + b.status + ')');
   const last = name.split(/\s+/).pop().toLowerCase();
-  return items.filter(i => i.ts >= cut && i.ts <= Date.now() + 6e5 && (i.title + ' ' + i.desc).toLowerCase().includes(last)).map(i => ({ ...i, person: name }));
+  const all = items.filter(i => i.ts >= cut && i.ts <= Date.now() + 6e5 && (i.title + ' ' + i.desc).toLowerCase().includes(last))
+    .map(i => ({ ...i, src: outlet(i.src) || i.src, person: name, central: i.title.toLowerCase().includes(last) ? 2 : 1, national: isNational(i.src) }));
+  const nat = all.filter(i => i.national);
+  return nat.length >= 2 ? nat : all; // national outlets first; other outlets only when the nationals have nothing on this person
 }

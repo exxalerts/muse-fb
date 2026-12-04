@@ -16,10 +16,10 @@ const PORT = Number(process.env.PORT || 10000);
 const TZ = 'America/Los_Angeles';
 const list = (v, d) => (v || d).split(',').map(s => s.trim()).filter(Boolean);
 export const ROSTER = {
-  heroes: list(process.env.HEROES_ROSTER, 'Donald Trump,JD Vance,Marco Rubio,Pete Hegseth,Kash Patel,Pam Bondi,Tulsi Gabbard,Kristi Noem,Tom Homan,Robert F. Kennedy Jr.,Karoline Leavitt,Mike Johnson,Ron DeSantis,Elon Musk,Stephen Miller'),
-  villains: list(process.env.VILLAINS_ROSTER, 'Zohran Mamdani,Ilhan Omar,Alexandria Ocasio-Cortez,Gavin Newsom,Chuck Schumer,Hakeem Jeffries,Jasmine Crockett,Elizabeth Warren,Bernie Sanders,Kamala Harris,Barack Obama,JB Pritzker,Adam Schiff,John Bolton,James Comey'),
+  heroes: list(process.env.HEROES_ROSTER, 'Nick Shirley,Marco Rubio,Clarence Thomas,Josh Hawley,Mike Johnson'),
+  villains: list(process.env.VILLAINS_ROSTER, 'Ilhan Omar,Zohran Mamdani,Abdul El Sayed,Michelle Obama,Gavin Newsom'),
 };
-const CAP = 25, KEEP_MS = 24 * 3600e3, LINK_MS = 24 * 3600e3;
+const CAP = 25, KEEP_MS = 24 * 3600e3, MAX_AGE = 7 * 864e5, LINK_MS = 24 * 3600e3;
 const EVERY = { heroes: 15 * 60e3, villains: 15 * 60e3, top3: 60 * 60e3, xposts: 120 * 60e3 };
 const running = {};
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -31,29 +31,41 @@ const quiet = () => { const h = ptHour(); return h >= 18 || h < 8; }; // 6 PM �
 async function pool(items, n, fn) { const out = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]).catch(() => null); } })); return out; }
 const normTitle = t => String(t || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 
+const postedKeys = () => new Set(state.posted.map(p => p.key));
 async function refreshPeople(col) {
   const other = col === 'heroes' ? 'villains' : 'heroes';
   const taken = new Set(state[other].map(i => i.url));
-  const found = (await pool(ROSTER[col], 4, n => searchPerson(n))).flat().filter(Boolean);
-  const now = Date.now(), byUrl = new Map(state[col].filter(i => now - i.ts < KEEP_MS).map(i => [i.url, i]));
-  const titles = new Set([...byUrl.values()].map(i => normTitle(i.title)));
+  const results = await pool(ROSTER[col], 4, n => searchPerson(n).catch(e => ({ err: e.message })));
+  const errs = results.filter(r => r && r.err).map(r => r.err);
+  const found = results.filter(Array.isArray).flat();
+  if (!found.length && errs.length) throw new Error(errs[0]);
+  const now = Date.now();
+  const existing = state[col].map(i => ({ ...i, addedAt: i.addedAt || i.ts })).filter(i => now - i.addedAt < MAX_AGE); // 7-day outer expiry
+  const have = new Set(existing.map(i => i.url)), titles = new Set(existing.map(i => normTitle(i.title)));
   const fresh = [];
   for (const f of found.sort((a, b) => b.ts - a.ts)) {
-    if (!f.link || byUrl.has(f.link) || taken.has(f.link) || titles.has(normTitle(f.title))) continue;
-    titles.add(normTitle(f.title));
-    fresh.push({ id: 'n|' + crypto.createHash('sha1').update(f.link).digest('hex').slice(0, 16), kind: 'news', col, title: f.title, summary: f.desc, url: f.link, src: f.src || hostLabel(f.link), ts: f.ts, image: f.image, thumb: f.image, person: f.person });
+    if (!f.link || have.has(f.link) || taken.has(f.link) || titles.has(normTitle(f.title))) continue;
+    titles.add(normTitle(f.title)); have.add(f.link);
+    fresh.push({ id: 'n|' + crypto.createHash('sha1').update(f.link).digest('hex').slice(0, 16), kind: 'news', col, title: f.title, summary: f.desc, url: f.link, src: f.src || hostLabel(f.link), ts: f.ts, addedAt: now, image: f.image, thumb: f.image, person: f.person, central: f.central, national: f.national });
   }
-  // og:image from the publisher page is preferred (full size); the search thumbnail is the fallback.
-  await pool(fresh.slice(0, 40), 6, async it => { const a = await article(it.url); if (a.ok && a.image) it.image = a.image; if (a.ok && !it.summary) it.summary = (a.desc || '').slice(0, 300); });
-  for (const it of fresh) if (it.image) byUrl.set(it.url, it); // cards without a photo are dropped
-  state[col] = [...byUrl.values()].sort((a, b) => b.ts - a.ts).slice(0, CAP);
+  // Nothing is removed until 24h after it was added (posted cards stay put); beyond 25 the least relevant go first
+  // (roster centrality, then national outlet, then recency).
+  const posted = postedKeys();
+  const prot = existing.filter(i => now - i.addedAt < KEEP_MS || posted.has(i.url));
+  const rel = (a, b) => (b.central || 1) - (a.central || 1) || (b.national ? 1 : 0) - (a.national ? 1 : 0) || b.ts - a.ts;
+  const rest = [...existing.filter(i => !prot.includes(i)), ...fresh].sort(rel);
+  const picked = rest.slice(0, Math.max(0, CAP - prot.length));
+  const newOnes = picked.filter(i => fresh.includes(i));
+  await pool(newOnes, 6, async it => { const a = await article(it.url); if (a.ok && a.image) it.image = a.image; if (a.ok && !it.summary) it.summary = (a.desc || '').slice(0, 300); });
+  const next = [...prot, ...picked.filter(i => i.image)].sort((a, b) => b.ts - a.ts); // cards without a photo are dropped
+  if (next.length || !state[col].length) state[col] = next; // an empty result never wipes the column
 }
 async function refreshX(col) { const r = await loadX(col); state[col] = r.items; return r.via; }
 
 async function refresh(col, { force = false } = {}) {
   if (running[col]) return running[col];
   running[col] = (async () => {
-    const t0 = Date.now();
+    const t0 = Date.now(); (state.tried ||= {})[col] = t0;
     try {
       if (col === 'heroes' || col === 'villains') await refreshPeople(col); else state.status[col + 'Via'] = await refreshX(col);
       state.status[col] = ''; state.updated[col] = Date.now();
@@ -66,14 +78,16 @@ async function refresh(col, { force = false } = {}) {
 function prune() {
   const now = Date.now(); let ch = false;
   const keep = state.links.filter(l => now - l.addedAt < LINK_MS); if (keep.length !== state.links.length) { state.links = keep; ch = true; save('links'); }
-  for (const c of ['heroes', 'villains']) { const k = state[c].filter(i => now - i.ts < KEEP_MS); if (k.length !== state[c].length) { state[c] = k; save(c); } }
+  for (const c of ['heroes', 'villains']) { const k = state[c].filter(i => now - (i.addedAt || i.ts) < MAX_AGE); if (k.length !== state[c].length) { state[c] = k; save(c); } }
+  for (const d of state.drafts) if (d.status === 'writing' && now - (d.writingSince || 0) > 4 * 60e3) { log('restarting stalled draft', d.id); runDraft(d); } // restart stalled
   return ch;
 }
 function tick() {
   prune();
   const now = Date.now();
   for (const c of Object.keys(EVERY)) {
-    const due = now - (state.updated[c] || 0) >= EVERY[c];
+    const failed = state.status[c] && now - (state.tried?.[c] || 0) >= 10 * 60e3; // retry a failed sheet read every 10 min
+    const due = now - (state.updated[c] || 0) >= EVERY[c] || failed;
     const empty = !state[c].length && now - (state.updated[c] || 0) > 10 * 60e3;
     if ((c === 'heroes' || c === 'villains') && quiet() && !empty) continue;
     if (due || empty) refresh(c);
@@ -83,44 +97,61 @@ function tick() {
 // ---------- drafts ----------
 async function sourceFrom(input) {
   input = String(input || '').trim();
-  if (/^https?:\/\/\S+$/.test(input)) { const a = await article(input); return { url: input, title: a.title || '', text: a.text || '', desc: a.desc || '', image: a.image || '', photos: a.photos || [], site: a.site || hostLabel(input), ok: a.ok }; }
-  return { url: '', title: '', text: input.slice(0, 14000), desc: '', photos: [], ok: true, pasted: true };
+  if (/^https?:\/\/\S+$/.test(input)) { const a = await article(input); return { url: input, title: a.title || '', text: a.text || '', desc: a.desc || '', image: a.image || '', photos: a.photos || [], site: a.site || hostLabel(input), ok: a.ok && (a.text || '').length > 200 }; }
+  return { url: '', title: '', text: input.slice(0, 14000), desc: '', photos: [], ok: input.length > 0, pasted: true };
 }
-async function writeCaption(d) {
-  d.status = 'writing'; d.note = 'Reading the article and writing the caption…'; save('drafts');
+async function writeCaption(d, { prev = '' } = {}) {
+  d.status = 'writing'; d.writingSince = Date.now(); d.note = ''; save('drafts');
   try {
-    const c = await caption({ title: d.title, sources: d.sources });
-    d.caption = c; d.status = 'ready'; d.note = '';
+    const c = await caption({ title: d.title, sources: d.sources, prev });
+    d.caption = c; d.headline = (c.split('\n').find(l => l.trim()) || '').trim(); d.status = 'ready'; d.note = '';
   } catch (e) { d.status = e.code === 'NO_AI' ? 'nokey' : 'error'; d.note = e.message; }
   d.updatedAt = Date.now(); save('drafts');
 }
-async function startDraft(item) {
-  const d = { id: uid('d'), createdAt: Date.now(), updatedAt: Date.now(), kind: item.kind || 'news', src: (item.src || (item.kind === 'x' ? 'X' : hostLabel(item.url))).toUpperCase(), title: item.title || (item.text || '').slice(0, 140), url: item.url || '', from: item.id || '', sources: [], media: [], caption: '', status: 'writing', note: 'Fetching the full article…' };
-  state.drafts.unshift(d); save('drafts');
-  (async () => {
-    if (item.kind === 'x') {
-      d.sources.push({ url: item.url, title: `${item.name || ''} (@${item.handle || ''}) on X`, text: item.text || '' });
-      if (item.image) d.media.push(item.image);
-      const link = (String(item.text || '').match(/https?:\/\/\S+/) || [])[0];
-      if (link && !/x\.com|twitter\.com|t\.co\//.test(link)) { const s = await sourceFrom(link); if (s.ok) { d.sources.push(s); d.media.push(...s.photos); } }
-    } else if (item.pasted) {
-      d.sources.push({ url: '', title: item.title || '', text: item.text || '' });
-    } else {
-      const s = await sourceFrom(item.url);
-      d.sources.push({ ...s, title: s.title || item.title, text: s.text || item.summary || '' });
-      if (s.title && !item.title) d.title = s.title;
-      d.media.push(...[item.image, ...(s.photos || [])].filter(Boolean));
+// Fetch the FULL article (never headline-only), then write the caption.
+async function runDraft(d) {
+  const item = d.item || {};
+  d.status = 'writing'; d.writingSince = Date.now(); save('drafts');
+  try {
+    if (!d.sources.length) {
+      if (item.kind === 'x') {
+        d.sources.push({ url: item.url, title: `@${item.handle || ''} on X`, text: item.text || '' });
+        const link = (String(item.text || '').match(/https?:\/\/\S+/) || [])[0];
+        if (link && !/(x|twitter)\.com|t\.co\//.test(link)) { const s = await sourceFrom(link); if (s.ok) { d.sources.push(s); d.media.push(...s.photos); } }
+      } else if (item.pasted) d.sources.push({ url: '', title: '', text: item.text || '' });
+      else {
+        const s = await sourceFrom(item.url);
+        if (!s.ok) { d.status = 'error'; d.note = 'The full article could not be read, so no caption was written. Add a source or write the caption yourself.'; if (item.image) d.media.push(item.image); save('drafts'); return; }
+        d.sources.push({ ...s, title: s.title || item.title });
+        d.media.push(...[item.image, ...(s.photos || [])].filter(Boolean));
+      }
+      d.media = [...new Set(d.media)].slice(0, 20);
     }
-    d.media = [...new Set(d.media)].slice(0, 20);
     await writeCaption(d);
-  })().catch(e => { d.status = 'error'; d.note = e.message; save('drafts'); });
+  } catch (e) { d.status = 'error'; d.note = e.message; save('drafts'); }
+}
+const storyKey = it => it.url || it.id || '';
+function startDraft(item, extra = {}) {
+  const key = storyKey(item);
+  const same = key && [...state.drafts, ...state.sheet].find(d => d.key === key);
+  if (same) return same; // the same story returns its existing draft
+  const d = { id: uid('d'), key, createdAt: Date.now(), updatedAt: Date.now(), kind: item.kind || 'news', src: item.kind === 'x' ? 'X' : (item.src || hostLabel(item.url || '')), title: item.title || (item.text || '').split('\n')[0].slice(0, 160) || 'Untitled post', headline: '', url: item.url || '', from: item.id || '', stats: item.kind === 'x' ? { views: item.views || 0, likes: item.likes || 0, date: item.dateText || '' } : null, item: { ...item }, sources: [], media: item.kind === 'x' && item.image ? [item.image] : [], caption: '', status: 'writing', writingSince: Date.now(), note: '', graphic: '', gstate: null, ...extra };
+  state.drafts.unshift(d); save('drafts');
+  runDraft(d);
   return d;
 }
-const draft = id => state.drafts.find(d => d.id === id);
+const COLL = ['drafts', 'posted', 'sheet'];
+const findAny = id => { for (const c of COLL) { const d = state[c].find(x => x.id === id); if (d) return [c, d]; } return [null, null]; };
+function move(d, from, to, patch = {}) { state[from] = state[from].filter(x => x !== d); Object.assign(d, patch, { movedAt: Date.now() }); state[to].unshift(d); save(from, to); }
+function addLinkCard(url, by, a = {}, draftId = '') {
+  const isX = /^(?:https?:\/\/)?(?:www\.)?(x|twitter)\.com\//.test(url);
+  const l = { id: uid('l'), url, title: a.title || url, summary: (a.desc || '').slice(0, 300), image: a.image || (a.photos || [])[0] || '', src: isX ? 'X' : (a.site || hostLabel(url)), by: String(by || '').slice(0, 40), addedAt: Date.now(), kind: 'link', draftId };
+  state.links.unshift(l); save('links'); return l;
+}
 
 // ---------- HTTP ----------
 function json(res, code, obj) { const b = JSON.stringify(obj); res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(b); }
-async function body(req, max = 12e6) { const ch = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Error('too large'); ch.push(c); } const s = Buffer.concat(ch).toString('utf8'); return s ? JSON.parse(s) : {}; }
+async function body(req, max = 20e6) { const ch = []; let n = 0; for await (const c of req) { n += c.length; if (n > max) throw new Error('too large'); ch.push(c); } const s = Buffer.concat(ch).toString('utf8'); return s ? JSON.parse(s) : {}; }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
 const keys = () => ({ ai: hasAI(), aiModel: ai.model, sheetCsv: !!(process.env.SHEET_CSV_URL_TOP3 || process.env.SHEET_CSV_URL_XPOSTS), serviceAccount: !!process.env.GOOGLE_SERVICE_ACCOUNT_JSON, x: !!process.env.X_BEARER_TOKEN, store: store.backend() });
 const pub = () => ({ settings: state.settings, drafts: state.drafts, posted: state.posted, sheet: state.sheet, links: state.links, heroes: state.heroes, villains: state.villains, xposts: state.xposts, top3: state.top3, updated: state.updated, status: state.status, refreshing: Object.keys(running), quiet: quiet(), keys: keys(), roster: ROSTER, now: Date.now() });
@@ -139,67 +170,73 @@ async function imgProxy(res, u) {
 }
 
 async function api(req, res, p, q) {
-  const m = req.method, seg = p.split('/').filter(Boolean).slice(1); // after 'api'
-  if (m === 'GET' && p === '/api/state') return json(res, 200, pub());
-  if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, keys: keys(), updated: state.updated, status: state.status });
+  const m = req.method, seg = p.split('/').filter(Boolean).slice(1);
+  if (m === 'GET' && p === '/api/state') { prune(); return json(res, 200, pub()); }
+  if (m === 'GET' && p === '/api/health') return json(res, 200, { ok: true, keys: keys(), updated: state.updated, status: state.status, roster: ROSTER });
   if (m === 'GET' && p === '/api/img') return imgProxy(res, q.get('u') || '');
-  if (m === 'POST' && req.headers['x-muse-fb'] !== '1') return json(res, 403, { error: 'Forbidden' });
+  if (m !== 'GET' && req.headers['x-muse-fb'] !== '1') return json(res, 403, { error: 'Forbidden' });
   const b = m === 'POST' ? await body(req) : {};
 
-  if (m === 'POST' && p === '/api/settings') { if (['dark', 'light'].includes(b.theme)) state.settings.theme = b.theme; if (typeof b.linkMode === 'boolean') state.settings.linkMode = b.linkMode; save('settings'); return json(res, 200, state.settings); }
-  if (m === 'POST' && p === '/api/refresh') { const cols = b.col && b.col !== 'all' ? [b.col] : Object.keys(EVERY); await Promise.all(cols.filter(c => EVERY[c]).map(c => refresh(c, { force: true }))); return json(res, 200, pub()); }
-
-  if (m === 'POST' && p === '/api/restore') { // browser backup re-seeds an empty server after a free-plan restart (file storage only)
+  if (m === 'POST' && p === '/api/settings') { if (['dark', 'light'].includes(b.theme)) state.settings.theme = b.theme; save('settings'); return json(res, 200, state.settings); }
+  if (m === 'POST' && p === '/api/refresh') { const cols = b.col && b.col !== 'all' ? [b.col] : Object.keys(EVERY); await Promise.all(cols.filter(c => EVERY[c]).map(c => refresh(c))); return json(res, 200, pub()); }
+  if (m === 'POST' && p === '/api/restore') {
     let n = 0;
     for (const k of ['drafts', 'posted', 'sheet', 'links']) if (Array.isArray(b[k]) && !state[k].length && b[k].length) { state[k] = b[k].slice(0, 500); save(k); n++; }
     if (b.settings && n) { state.settings = { ...state.settings, ...b.settings }; save('settings'); }
     return json(res, 200, { restored: n, ...pub() });
   }
-  if (seg[0] === 'drafts') {
-    if (m === 'POST' && seg.length === 1) { if (!b.item) return json(res, 400, { error: 'item required' }); const d = await startDraft(b.item); return json(res, 200, d); }
-    const d = draft(seg[1]); if (!d) return json(res, 404, { error: 'draft not found' });
-    if (m === 'DELETE') { state.drafts = state.drafts.filter(x => x !== d); save('drafts'); return json(res, 200, { ok: true }); }
-    if (m === 'POST' && seg.length === 2) { if (typeof b.caption === 'string') d.caption = b.caption.slice(0, 20000); if (typeof b.title === 'string') d.title = b.title.slice(0, 400); if (d.status !== 'writing') { d.status = 'ready'; d.note = ''; } d.updatedAt = Date.now(); save('drafts'); return json(res, 200, d); }
-    if (m === 'POST' && seg[2] === 'source') {
-      const s = await sourceFrom(b.input); if (!s.text && !s.title) return json(res, 400, { error: s.url ? 'Could not read that link' : 'Nothing to add' });
-      d.sources.push(s); d.media = [...new Set([...d.media, ...(s.photos || [])])].slice(0, 20); save('drafts');
-      writeCaption(d); return json(res, 200, d);
-    }
-    if (m === 'POST' && seg[2] === 'regen') { writeCaption(d); return json(res, 200, d); }
-    if (m === 'POST' && seg[2] === 'media') {
-      if (Array.isArray(b.add)) for (const u of b.add) { if (typeof u === 'string' && (/^https?:\/\//.test(u) || (/^data:image\//.test(u) && u.length < 3e6)) && d.media.length < 20) d.media.push(u); }
-      if (Number.isInteger(b.remove)) d.media.splice(b.remove, 1);
-      if (Number.isInteger(b.front) && d.media[b.front]) d.media.unshift(...d.media.splice(b.front, 1));
-      save('drafts'); return json(res, 200, d);
-    }
+  // Start Post from a card
+  if (m === 'POST' && p === '/api/drafts') {
+    const it = b.item; if (!it) return json(res, 400, { error: 'item required' });
+    if (it.kind === 'x' && state.posted.some(x => x.key === storyKey(it))) return json(res, 409, { error: 'This post has already been posted.' });
+    return json(res, 200, startDraft(it));
   }
-  if (p === '/api/nolink' && m === 'POST') { const text = String(b.text || '').trim(); if (text.length < 40) return json(res, 400, { error: 'Paste the story text (at least a few sentences).' }); const d = await startDraft({ kind: 'pasted', pasted: true, title: b.title || text.split(/[.!?\n]/)[0].slice(0, 140), text, src: 'NO LINK' }); return json(res, 200, d); }
+  // No Link: instant blank draft
+  if (m === 'POST' && p === '/api/blank') { const d = { id: uid('d'), key: '', createdAt: Date.now(), updatedAt: Date.now(), kind: 'blank', src: '', title: 'Untitled post', headline: '', url: '', sources: [], media: [], caption: '', status: 'blank', note: '', graphic: '', gstate: null, by: String(b.by || '').slice(0, 40) }; state.drafts.unshift(d); save('drafts'); return json(res, 200, d); }
+  // Link pop-up "Post from a Link": a link OR pasted text, submitter name required
+  if (m === 'POST' && p === '/api/links') {
+    const input = String(b.input || '').trim(), by = String(b.by || '').trim();
+    if (!by) return json(res, 400, { error: 'Enter your name.' });
+    if (!input) return json(res, 400, { error: 'Paste a link or the article text.' });
+    if (/^https?:\/\/\S+$/.test(input)) {
+      const a = await article(input);
+      const d = startDraft({ kind: 'link', url: input, title: a.title || input, image: a.image, src: a.site || hostLabel(input) }, { by });
+      if (!state.links.some(l => l.url === input)) addLinkCard(input, by, a, d.id);
+      return json(res, 200, d);
+    }
+    if (input.length < 40) return json(res, 400, { error: 'Paste the full article text (a few sentences at least).' });
+    return json(res, 200, startDraft({ kind: 'pasted', pasted: true, id: 'txt|' + crypto.createHash('sha1').update(input).digest('hex').slice(0, 12), title: input.split(/[.!?\n]/)[0].slice(0, 140), text: input }, { by }));
+  }
+  if (seg[0] === 'links' && m === 'DELETE') { state.links = state.links.filter(l => l.id !== seg[1]); save('links'); return json(res, 200, { ok: true }); } // card only; the draft stays
 
-  if (seg[0] === 'posted') {
-    if (m === 'POST') { // set markers for a story; empty = unpost
-      const it = b.item || {}; const key = it.url || it.id; if (!key) return json(res, 400, { error: 'item required' });
-      const markers = (b.markers || []).filter(x => ['APN', 'TP', 'CK'].includes(x));
-      const cur = state.posted.find(x => x.key === key);
-      if (!markers.length) state.posted = state.posted.filter(x => x.key !== key);
-      else if (cur) cur.markers = markers;
-      else state.posted.unshift({ key, id: uid('p'), title: it.title || '', url: it.url || '', image: it.image || '', src: it.src || '', caption: it.caption || '', markers, at: Date.now() });
-      save('posted'); return json(res, 200, state.posted);
+  if (seg[0] === 'drafts' && seg[1]) {
+    const [coll, d] = findAny(seg[1]); if (!d) return json(res, 404, { error: 'draft not found' });
+    const act = seg[2] || '';
+    if (m === 'DELETE' && !act) { state[coll] = state[coll].filter(x => x !== d); save(coll); return json(res, 200, { ok: true }); }
+    if (m === 'POST' && !act) { if (typeof b.caption === 'string') { d.caption = b.caption.slice(0, 20000); d.headline = (d.caption.split('\n').find(l => l.trim()) || '').trim(); } if (d.status !== 'writing') { d.status = 'ready'; d.note = ''; } d.updatedAt = Date.now(); save(coll); return json(res, 200, d); }
+    if (m === 'POST' && act === 'source') {
+      const s = await sourceFrom(b.input);
+      if (!s.ok) return json(res, 422, { error: 'That source could not be read.' }); // caption unchanged
+      d.sources.push(s); d.media = [...new Set([...d.media, ...(s.photos || [])])].slice(0, 20);
+      if (d.kind === 'blank' && s.url && !d.url) { d.url = s.url; d.key = s.url; if (d.title === 'Untitled post' && s.title) d.title = s.title; if (!state.links.some(l => l.url === s.url)) addLinkCard(s.url, b.by || d.by, s, d.id); }
+      save(coll); writeCaption(d, { prev: d.caption }); return json(res, 200, d);
     }
-    if (m === 'DELETE') { state.posted = state.posted.filter(x => x.id !== seg[1]); save('posted'); return json(res, 200, state.posted); }
-  }
-  if (seg[0] === 'sheet') {
-    if (m === 'POST') { const d = draft(b.draftId); const it = d ? { title: d.title, url: d.url, src: d.src, caption: d.caption, image: d.media[0] && !d.media[0].startsWith('data:') ? d.media[0] : '' } : (b.item || {}); if (!it.title && !it.url) return json(res, 400, { error: 'nothing to add' }); const ex = state.sheet.find(r => (it.url && r.url === it.url) || (d && r.draftId === d.id)); if (ex) Object.assign(ex, it, { words: words(it.caption), updatedAt: Date.now() }); else state.sheet.unshift({ id: uid('s'), draftId: d?.id || '', at: Date.now(), ...it, words: words(it.caption) }); save('sheet'); return json(res, 200, state.sheet); }
-    if (m === 'DELETE') { state.sheet = state.sheet.filter(r => r.id !== seg[1]); save('sheet'); return json(res, 200, state.sheet); }
-  }
-  if (seg[0] === 'links') {
-    if (m === 'POST') {
-      const u = String(b.url || '').trim(); if (!/^https?:\/\/\S+$/.test(u)) return json(res, 400, { error: 'Paste a full link (https://…)' });
-      const a = await article(u);
-      const isX = /(?:^|\.)(x|twitter)\.com\//.test(u.replace(/^https?:\/\//, ''));
-      const l = { id: uid('l'), url: u, title: a.title || u, summary: (a.desc || '').slice(0, 300), image: a.image || '', src: isX ? 'X' : (a.site || hostLabel(u)).toUpperCase(), by: String(b.by || '').slice(0, 40), addedAt: Date.now(), kind: 'link' };
-      state.links.unshift(l); save('links'); return json(res, 200, l);
+    if (m === 'POST' && act === 'media') {
+      if (Array.isArray(b.add)) for (const u of b.add) { if (typeof u === 'string' && (/^https?:\/\//.test(u) || (/^data:(image|video)\//.test(u) && u.length < 8e6)) && d.media.length < 20) d.media.push(u); }
+      if (Number.isInteger(b.remove)) d.media.splice(b.remove, 1);
+      save(coll); return json(res, 200, d);
     }
-    if (m === 'DELETE') { state.links = state.links.filter(l => l.id !== seg[1]); save('links'); return json(res, 200, { ok: true }); }
+    if (m === 'POST' && act === 'graphic') { // attach / replace / remove the graphic + maker state
+      if (b.graphic === null) { d.graphic = ''; } else if (typeof b.graphic === 'string' && /^data:image\//.test(b.graphic) && b.graphic.length < 6e6) { if (b.auto && d.graphic) return json(res, 200, d); d.graphic = b.graphic; }
+      if (b.gstate && typeof b.gstate === 'object') d.gstate = b.gstate;
+      if (b.auto) d.autoGraphic = true;
+      save(coll); return json(res, 200, d);
+    }
+    if (m === 'POST' && act === 'post') { const acct = ['APN', 'TP', 'CK'].includes(b.account) ? b.account : ''; if (!acct) return json(res, 400, { error: 'Pick an account' }); move(d, coll, 'posted', { account: acct, postedAt: Date.now() }); return json(res, 200, d); }
+    if (m === 'POST' && act === 'unpost') { move(d, coll, 'drafts', { account: '', postedAt: 0 }); return json(res, 200, d); }
+    if (m === 'POST' && act === 'sheet') { move(d, coll, 'sheet'); return json(res, 200, d); }
+    if (m === 'POST' && act === 'to-drafts') { move(d, coll, 'drafts'); return json(res, 200, d); }
+    if (m === 'POST' && act === 'retry') { runDraft(d); return json(res, 200, d); }
   }
   return json(res, 404, { error: 'not found' });
 }
