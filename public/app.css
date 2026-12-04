@@ -208,8 +208,8 @@ font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",
 
 #gInsetRow{padding-bottom:16px}#gInsetRow p{margin:4px 0 0}#gInsetRow .glinks{margin-top:13px}
 
-/* generating write-up: green skeleton bubbles at the caption box's exact size (light #cfe8d3 / shimmer #e8f5ea, dark #234531 / #2f5a40) */
-:root{--gen:#cfe8d3;--gen-hi:#e8f5ea;--gen-text:#15803d}
+/* generating write-up: green skeleton bubbles at the caption box's exact size (light #a7d7b0 / shimmer #d4eed8, dark #234531 / #2f5a40) */
+:root{--gen:#a7d7b0;--gen-hi:#d4eed8;--gen-text:#15803d}
 [data-theme=dark]{--gen:#234531;--gen-hi:#2f5a40;--gen-text:#4ade80}
 .capgen{display:flex;flex-direction:column;justify-content:flex-start;gap:12px;overflow:hidden;cursor:text;position:relative;resize:none}
 .capgen i{display:block;height:14px;flex:none;border-radius:999px;background:linear-gradient(90deg,var(--gen) 0%,var(--gen-hi) 45%,var(--gen) 90%);background-size:220% 100%;animation:genShimmer 1.6s ease-in-out infinite,genPulse 1.6s ease-in-out infinite}
