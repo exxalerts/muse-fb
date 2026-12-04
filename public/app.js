@@ -50,6 +50,10 @@ function renderTop3() {
 }
 
 // ---------- drafts ----------
+// While the write-up is being generated (writing, or waiting for Muse with no caption yet), the caption box shows green skeleton bubbles.
+const generating = d => (d.status === 'writing' || d.status === 'muse') && !d.caption && edits[d.id] === undefined;
+const BUBBLE_W = [94, 88, 97, 72, 91, 83, 60];
+const skeleton = d => `<div class="cap capgen" data-act="cap-manual" data-id="${d.id}" title="Writing it yourself? Click to type the caption" aria-busy="true" aria-label="Generating write-up">${BUBBLE_W.map((w, k) => `<i style="width:${w}%;animation-delay:${k * 0.12}s"></i>`).join('')}<span class="genhint">Generating write-up...</span></div>`;
 function draftHtml(d) {
   const cap = edits[d.id] ?? d.caption ?? '', n = words(cap), dirty = edits[d.id] !== undefined && edits[d.id] !== d.caption;
   const writing = d.status === 'writing';
@@ -58,9 +62,8 @@ function draftHtml(d) {
   return `<article class="draft" data-id="${d.id}">
     <div class="dhead"><span class="pill">DRAFT</span><span class="muted tiny">${ago(d.createdAt)}</span>${markFor({ url: d.key })}<button class="copy" data-act="copy" data-id="${d.id}">Copy</button></div>
     <div class="dtitle">${esc(d.title)}</div>
-    ${writing ? '<div class="dots"><i></i><i></i><i></i></div>' : `
     <div class="wc ${n && range(n) !== 'In range' ? 'bad' : ''}">${n} words<span>${n ? range(n) : ''}</span></div>
-    <textarea class="cap" data-id="${d.id}">${esc(cap)}</textarea>`}
+    ${generating(d) ? skeleton(d) : `<textarea class="cap" data-id="${d.id}">${esc(cap)}</textarea>`}
     ${d.status === 'muse' ? '<div class="note muse">Waiting for Muse</div>' : d.note && !writing ? `<div class="note err">${esc(d.note)}</div>` : ''}
     <div class="box2">
       <div class="lbl" style="margin-top:0">Add a source</div>
@@ -94,13 +97,13 @@ function renderDrafts() {
   if (keep) { const el = $(`#drafts .${keep.cls}[data-id="${keep.id}"]`); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch { } el.scrollTop = keep.top; } }
 }
 // Auto-build a graphic once a caption lands: one photo for one central person, split for two.
+// Photos clearly about the story (server-picked, 1-4); older drafts without a pick use their first photo only.
+const storyPhotos = d => { const pk = (d.photoPick || []).map(p => p.url).filter(u => d.media.includes(u)); return pk.length ? pk.slice(0, 4) : d.media.filter(m => !/^data:video/.test(m)).slice(0, 1); };
 async function autoGraphics() {
   for (const d of S.drafts) {
     if (d.graphic || d.autoGraphic || !['ready', 'muse'].includes(d.status) || !d.media.length || autoTried.has(d.id)) continue;
     autoTried.add(d.id);
-    const txt = (d.title + ' ' + d.caption).toLowerCase();
-    const people = [...S.roster.heroes, ...S.roster.villains].filter(n => txt.includes(n.split(' ').pop().toLowerCase())).length;
-    try { const st = window.Graphic.autoState(d.headline || d.title, d.media, people); const g = await window.Graphic.renderToDataUrl(st); await call('POST', `/api/drafts/${d.id}/graphic`, { graphic: g, gstate: st, auto: true }); load(); } catch (e) { console.warn('auto graphic', e); }
+    try { const st = window.Graphic.autoState(d.headline || d.title, storyPhotos(d)); const g = await window.Graphic.renderToDataUrl(st); await call('POST', `/api/drafts/${d.id}/graphic`, { graphic: g, gstate: st, auto: true }); load(); } catch (e) { console.warn('auto graphic', e); }
   }
 }
 
@@ -181,7 +184,8 @@ async function backup() {
 async function load() {
   try { S = await call('GET', '/api/state'); await backup(); render(); autoGraphics(); } catch (e) { console.warn(e); }
   const busy = S && (S.refreshing.length || S.drafts.some(d => d.status === 'writing'));
-  clearTimeout(load.t); load.t = setTimeout(load, busy ? 2500 : 20000);
+  const waiting = S && S.drafts.some(d => d.status === 'muse' && !d.caption); // poll every 10s so Muse's write-up swaps in without a reload
+  clearTimeout(load.t); load.t = setTimeout(load, busy ? 2500 : waiting ? 10000 : 20000);
 }
 function fileToDataUrl(file, max = 1350) {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => { const im = new Image(); im.onload = () => { const k = Math.min(1, max / Math.max(im.width, im.height)); const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', 0.88)); }; im.onerror = rej; im.src = r.result; }; r.onerror = rej; r.readAsDataURL(file); });
@@ -221,6 +225,7 @@ async function act(a, b) {
       const d = await call('POST', '/api/drafts', { item }); setView('dash'); await load(); const el = $(`.draft[data-id="${d.id}"]`); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return;
     }
     case 'copy': { const d = S.drafts.find(x => x.id === id), cap = edits[id] ?? d.caption ?? ''; await copyText(cap); b.textContent = 'Copied'; b.classList.add('ok'); setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('ok'); }, 1500); return; }
+    case 'cap-manual': { edits[id] = ''; render(); const t = document.querySelector(`.cap[data-id="${id}"]`); if (t && t.focus) t.focus(); return; }
     case 'save': { await call('POST', '/api/drafts/' + id, { caption: edits[id] ?? '' }); delete edits[id]; return load(); }
     case 'add-source': { const t = $(`.srcin[data-id="${id}"]`); const v = t.value.trim(); if (!v) return; delete srcErr[id]; b.disabled = true; b.textContent = 'ADDING…';
       try { await call('POST', `/api/drafts/${id}/source`, { input: v, by: myName() }); t.value = ''; delete edits[id]; } catch (e) { srcErr[id] = e.status === 422 ? 'That source could not be read.' : e.message; sigs.drafts = null; } finally { b.disabled = false; b.textContent = 'ADD'; } return load(); }
@@ -228,7 +233,7 @@ async function act(a, b) {
     case 'c-prev': case 'c-next': { const d = S.drafts.find(x => x.id === id), n = d.media.length; cidx[id] = ((cidx[id] || 0) + (a === 'c-next' ? 1 : -1) + n) % n; sigs.drafts = null; return renderDrafts(); }
     case 'c-del': { await call('POST', `/api/drafts/${id}/media`, { remove: cidx[id] || 0 }); return load(); }
     case 'del-graphic': { await call('POST', `/api/drafts/${id}/graphic`, { graphic: null }); return load(); }
-    case 'open-graphic': { const d = findAny(id); closeModals(); return window.Graphic.open({ draftId: id, media: d.media, gstate: d.gstate, headline: d.headline || d.title }); }
+    case 'open-graphic': { const d = findAny(id); closeModals(); return window.Graphic.open({ draftId: id, media: storyPhotos(d), gstate: d.gstate, headline: d.headline || d.title }); }
     case 'graphic-open': return window.Graphic.open({});
     case 'posted': { acctFor = id; return openModal('acctModal'); }
     case 'post-as': { const d = await call('POST', `/api/drafts/${acctFor}/post`, { account: b.dataset.acct }); closeModals(); toast('Marked posted: ' + b.dataset.acct); delete edits[acctFor]; return load(); }

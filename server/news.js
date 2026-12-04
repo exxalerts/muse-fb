@@ -1,3 +1,4 @@
+import { candidates } from './photos.js';
 // News fetching: per-person news search (Bing News RSS for direct links + photos, Google News RSS as backup),
 // article metadata (og:image, title, description), full article text for captions, and photos for the media carousel.
 import dns from 'node:dns';
@@ -66,7 +67,8 @@ export async function article(url) {
   if (image) add(image);
   for (const m of html.matchAll(/"image"\s*:\s*(?:\{[^}]*?"url"\s*:\s*"([^"]+)"|"([^"]+)"|\[\s*"([^"]+)")/g)) add((m[1] || m[2] || m[3]).replace(/\\\//g, '/'));
   for (const m of body.matchAll(/<img[^>]+(?:data-src|src)=["']([^"']+)["'][^>]*>/gi)) { if (/width=["']?(\d+)/i.test(m[0]) && Number(m[0].match(/width=["']?(\d+)/i)[1]) < 300) continue; add(decode(m[1])); if (photos.length >= 12) break; }
-  return { ok: true, url: base, title: decode(title), image, desc, site, text: paras.join('\n\n').slice(0, 14000), photos: photos.slice(0, 12) };
+  const cands = candidates(html, base, image, metaTag(html, ['og:image:alt', 'twitter:image:alt']));
+  return { ok: true, url: base, title: decode(title), image, desc, site, text: paras.join('\n\n').slice(0, 14000), photos: photos.slice(0, 12), cands };
 }
 export const hostLabel = u => { try { return new URL(u).hostname.replace(/^www\./, '').split('.').slice(-2, -1)[0].toUpperCase(); } catch { return 'WEB'; } };
 

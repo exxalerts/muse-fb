@@ -129,11 +129,11 @@ async function recenter(i) {
 function open({ draftId = '', gstate = null, headline = '', media = [] } = {}) {
   ctxDraft = { id: draftId };
   if (gstate) { const g = JSON.parse(JSON.stringify(gstate)); delete g.apn; G = { ...blank(), ...g }; }
-  else { G = { ...blank(), headline }; const pic = (media || []).find(m => !/^data:video/.test(m)); if (draftId && pic) G.photos = [ph(pic)]; }
+  else { G = { ...blank(), headline }; const pics = (media || []).filter(m => !/^data:video/.test(m)).slice(0, 4); if (draftId) G.photos = pics.map(ph); }
   selected = null; $('#graphicModal').hidden = false; document.body.style.overflow = 'hidden'; ui(); redraw();
 }
 function close() { $('#graphicModal').hidden = true; document.body.style.overflow = ''; }
-function autoState(headline, media, people) { const pics = media.filter(m => !/^data:video/.test(m)); return { ...blank(), headline, photos: pics.slice(0, people >= 2 && pics.length >= 2 ? 2 : 1).map(ph) }; }
+function autoState(headline, media) { const pics = media.filter(m => !/^data:video/.test(m)); return { ...blank(), headline, photos: pics.slice(0, 4).map(ph) }; }
 window.Graphic = { open, close, renderToDataUrl, autoState, state: () => G };
 
 function init() {

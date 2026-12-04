@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as store from './store.js';
 import { state, save } from './store.js';
 import { article, searchPerson, hostLabel, UA } from './news.js';
+import { pick } from './photos.js';
 import { loadX } from './sheet.js';
 import { caption, hasAI, words, ai } from './ai.js';
 
@@ -99,7 +100,7 @@ function tick() {
 // ---------- drafts ----------
 async function sourceFrom(input) {
   input = String(input || '').trim();
-  if (/^https?:\/\/\S+$/.test(input)) { const a = await article(input); return { url: input, title: a.title || '', text: a.text || '', desc: a.desc || '', image: a.image || '', photos: a.photos || [], site: a.site || hostLabel(input), ok: a.ok && (a.text || '').length > 200 }; }
+  if (/^https?:\/\/\S+$/.test(input)) { const a = await article(input); return { url: input, title: a.title || '', text: a.text || '', desc: a.desc || '', image: a.image || '', photos: a.photos || [], cands: a.cands || [], site: a.site || hostLabel(input), ok: a.ok && (a.text || '').length > 200 }; }
   return { url: '', title: '', text: input.slice(0, 14000), desc: '', photos: [], ok: input.length > 0, pasted: true };
 }
 async function writeCaption(d, { prev = '' } = {}) {
@@ -112,6 +113,14 @@ async function writeCaption(d, { prev = '' } = {}) {
   d.updatedAt = Date.now(); save('drafts');
 }
 // Fetch the FULL article (never headline-only), then write the caption.
+// Only photos clearly about the story (1-4): the article's own main image first, then images naming the headline's people.
+function relevantPhotos(d, s, item = {}) {
+  const people = [...ROSTER.heroes, ...ROSTER.villains, item.person].filter(Boolean);
+  const picks = pick({ title: d.title || s.title || '', people, cands: s.cands || [], text: s.text || '', fallback: item.kind === 'x' ? '' : (item.image || '') });
+  d.photoPick = picks.map(p => ({ url: p.url, score: p.score, why: p.why }));
+  return picks.map(p => p.url);
+}
+const lean = s => { const { cands, photos, ...rest } = s; return rest; };
 async function runDraft(d) {
   const item = d.item || {};
   d.status = 'writing'; d.writingSince = Date.now(); save('drafts');
@@ -120,14 +129,14 @@ async function runDraft(d) {
       if (item.kind === 'x') {
         d.sources.push({ url: item.url, title: `@${item.handle || ''} on X`, text: item.text || '' });
         const link = (String(item.text || '').match(/https?:\/\/\S+/) || [])[0];
-        if (link && !/(x|twitter)\.com|t\.co\//.test(link)) { const s = await sourceFrom(link); if (s.ok) { d.sources.push(s); d.media.push(...s.photos); } }
+        if (link && !/(x|twitter)\.com|t\.co\//.test(link)) { const s = await sourceFrom(link); if (s.ok) { d.sources.push(lean(s)); d.media.push(...relevantPhotos(d, s, item)); } }
       } else if (item.pasted) d.sources.push({ url: '', title: '', text: item.text || '' });
       else {
         const s = await sourceFrom(item.url);
-        if (!s.ok && CAPTION_SOURCE !== 'xai') { d.sources.push({ url: item.url, title: item.title || '', text: '', desc: item.summary || '' }); if (item.image) d.media.push(item.image); d.media = [...new Set(d.media)].slice(0, 20); d.status = 'muse'; d.note = MUSE_WAIT; save('drafts'); return; }
+        if (!s.ok && CAPTION_SOURCE !== 'xai') { d.sources.push({ url: item.url, title: item.title || '', text: '', desc: item.summary || '' }); d.media.push(...relevantPhotos(d, s, item)); d.media = [...new Set(d.media)].slice(0, 20); d.status = 'muse'; d.note = MUSE_WAIT; save('drafts'); return; }
         if (!s.ok) { d.status = 'error'; d.note = 'The full article could not be read, so no caption was written. Add a source or write the caption yourself.'; if (item.image) d.media.push(item.image); save('drafts'); return; }
-        d.sources.push({ ...s, title: s.title || item.title });
-        d.media.push(...[item.image, ...(s.photos || [])].filter(Boolean));
+        d.sources.push({ ...lean(s), title: s.title || item.title });
+        d.media.push(...relevantPhotos(d, s, item));
       }
       d.media = [...new Set(d.media)].slice(0, 20);
     }
@@ -253,9 +262,16 @@ async function api(req, res, p, q) {
     if (m === 'POST' && act === 'source') {
       const s = await sourceFrom(b.input);
       if (!s.ok) return json(res, 422, { error: 'That source could not be read.' }); // caption unchanged
-      d.sources.push(s); d.media = [...new Set([...d.media, ...(s.photos || [])])].slice(0, 20);
+      d.sources.push(lean(s)); { const prevPick = d.photoPick || []; const add = relevantPhotos(d, s, {}).filter(u => !d.media.includes(u)); d.photoPick = [...prevPick, ...(d.photoPick || [])].slice(0, 8); d.media = [...d.media, ...add].slice(0, 20); }
       if (d.kind === 'blank' && s.url && !d.url) { d.url = s.url; d.key = s.url; if (d.title === 'Untitled post' && s.title) d.title = s.title; if (!state.links.some(l => l.url === s.url)) addLinkCard(s.url, b.by || d.by, s, d.id); }
       save(coll); writeCaption(d, { prev: d.caption }); return json(res, 200, d);
+    }
+    if (m === 'POST' && act === 'repick') { // re-run story-relevant photo picking from the draft's source page(s)
+      const url = d.url || d.sources.find(x => x.url)?.url; if (!url) return json(res, 422, { error: 'no source link' });
+      const s = await sourceFrom(url); const before = d.media.slice();
+      const picks = relevantPhotos(d, s, d.item || {});
+      if (picks.length) { d.media = picks; if (d.autoGraphic || !d.graphic) { d.graphic = ''; d.gstate = null; d.autoGraphic = false; } }
+      d.updatedAt = Date.now(); save(coll); return json(res, 200, { id: d.id, before: before.length, picks: d.photoPick });
     }
     if (m === 'POST' && act === 'media') {
       if (Array.isArray(b.add)) for (const u of b.add) { if (typeof u === 'string' && (/^https?:\/\//.test(u) || (/^data:(image|video)\//.test(u) && u.length < 8e6)) && d.media.length < 20) d.media.push(u); }
