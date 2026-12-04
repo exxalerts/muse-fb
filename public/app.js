@@ -100,7 +100,7 @@ function renderDrafts() {
 function newsCard(it, col) {
   return `<div class="ncard">
     ${col === 'links' ? `<button class="rm" data-act="del-link" data-id="${it.id}" title="Remove">✕</button>` : ''}
-    ${it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy" onerror="this.style.display='none'">` : col === 'links' ? '<div class="noimg">No preview image</div>' : ''}
+    ${it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy" data-thumb="${esc(it.thumb && it.thumb !== it.image ? it.thumb : '')}" onerror="if(this.dataset.thumb){this.src=this.dataset.thumb;this.dataset.thumb=''}else if('${col}'==='links'){this.style.display='none'}else{this.closest('.ncard').remove()}">` : col === 'links' ? '<div class="noimg">No preview image</div>' : ''}
     <div class="b">
       <div class="t"><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a></div>
       ${it.summary ? `<div class="s">${esc(it.summary)}</div>` : ''}

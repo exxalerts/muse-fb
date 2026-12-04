@@ -41,7 +41,7 @@ async function refreshPeople(col) {
   for (const f of found.sort((a, b) => b.ts - a.ts)) {
     if (!f.link || byUrl.has(f.link) || taken.has(f.link) || titles.has(normTitle(f.title))) continue;
     titles.add(normTitle(f.title));
-    fresh.push({ id: 'n|' + crypto.createHash('sha1').update(f.link).digest('hex').slice(0, 16), kind: 'news', col, title: f.title, summary: f.desc, url: f.link, src: f.src || hostLabel(f.link), ts: f.ts, image: f.image, person: f.person });
+    fresh.push({ id: 'n|' + crypto.createHash('sha1').update(f.link).digest('hex').slice(0, 16), kind: 'news', col, title: f.title, summary: f.desc, url: f.link, src: f.src || hostLabel(f.link), ts: f.ts, image: f.image, thumb: f.image, person: f.person });
   }
   // og:image from the publisher page is preferred (full size); the search thumbnail is the fallback.
   await pool(fresh.slice(0, 40), 6, async it => { const a = await article(it.url); if (a.ok && a.image) it.image = a.image; if (a.ok && !it.summary) it.summary = (a.desc || '').slice(0, 300); });
